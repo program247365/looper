@@ -20,6 +20,9 @@ use std::{
 };
 
 use crate::download::{CacheStatus, DownloadProgress};
+use std::collections::HashSet;
+
+use crate::cache::{CacheIndex, CacheState};
 use crate::storage::{HistoryRow, HistorySortField, RecordKind, SyncWarning};
 
 pub const N_BANDS: usize = 32;
@@ -92,14 +95,26 @@ pub struct ProgressTrack {
     pub bottom: u16,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct HistoryPanelState {
+    /// The rows actually on screen. When `cached_only` is set this is a subset
+    /// of `all_rows`; every consumer indexes `selected` into *this*, so the
+    /// filter can never desync the highlight from what is drawn.
     pub rows: Vec<HistoryRow>,
+    /// Everything loaded from storage, so toggling the filter off restores the
+    /// full list without another query.
+    pub all_rows: Vec<HistoryRow>,
     pub selected: usize,
     pub sort_field: HistorySortField,
     pub descending: bool,
     /// When true, the selected row is awaiting a delete confirmation ([y]/[n]).
     pub pending_delete: bool,
+    /// When true, only rows whose audio is on disk are shown.
+    pub cached_only: bool,
+    /// One directory scan per refresh, so classifying N rows is N hash lookups
+    /// rather than N stat calls.
+    pub cached_ids: HashSet<String>,
+    pub cache_index: CacheIndex,
 }
 
 impl HistoryPanelState {
@@ -108,12 +123,56 @@ impl HistoryPanelState {
     /// ends, so a "Time Played" default would bury new plays at the bottom.
     pub fn fresh() -> Self {
         HistoryPanelState {
-            rows: Vec::new(),
-            selected: 0,
             sort_field: HistorySortField::LastPlayed,
             descending: true,
-            pending_delete: false,
+            ..Default::default()
         }
+    }
+
+    /// Replaces the loaded rows and re-reads the cache. Call this wherever
+    /// history is (re)queried; it keeps `rows`, the filter, and `selected`
+    /// consistent in one place.
+    pub fn set_rows(&mut self, rows: Vec<HistoryRow>) {
+        self.all_rows = rows;
+        self.cached_ids = crate::cache::cached_ids();
+        self.cache_index = crate::cache::read_index();
+        self.apply_filter();
+    }
+
+    /// Cycles the cached-only filter, keeping the highlighted row selected
+    /// where it survives the change.
+    pub fn toggle_cached_only(&mut self) {
+        let anchor = self.rows.get(self.selected).map(|row| row.track_key.clone());
+        self.cached_only = !self.cached_only;
+        self.apply_filter();
+        if let Some(anchor) = anchor {
+            if let Some(idx) = self.rows.iter().position(|row| row.track_key == anchor) {
+                self.selected = idx;
+            }
+        }
+    }
+
+    pub fn cache_state(&self, row: &HistoryRow) -> CacheState {
+        crate::cache::state_for(
+            &row.replay_target,
+            row.kind,
+            &row.platform,
+            &self.cache_index,
+            &self.cached_ids,
+        )
+    }
+
+    fn apply_filter(&mut self) {
+        self.rows = if self.cached_only {
+            self.all_rows
+                .iter()
+                .filter(|row| self.cache_state(row) == CacheState::Cached)
+                .cloned()
+                .collect()
+        } else {
+            self.all_rows.clone()
+        };
+        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
     }
 }
 
@@ -906,7 +965,7 @@ pub fn draw_history_browser(
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                "  •  enter replay  j/k move  h/l sort  r reverse  s star  q quit",
+                "  •  enter replay  j/k move  h/l sort  r reverse  c cached  s star  q quit",
                 Style::default().fg(Color::Rgb(150, 150, 170)),
             ),
         ]),
@@ -1820,14 +1879,19 @@ fn draw_history_table(
         .split(inner);
 
     let title = format!(
-        "{title_label}  •  sort: {} {}",
+        "{title_label}  •  sort: {} {}{}",
         panel.sort_field.label(),
-        if panel.descending { "↓" } else { "↑" }
+        if panel.descending { "↓" } else { "↑" },
+        if panel.cached_only {
+            "  •  filter: cached"
+        } else {
+            ""
+        }
     );
     let controls = if area == frame.area() {
-        "  •  j/k move  h/l sort  r reverse  s star  d delete  enter replay  q quit"
+        "  •  j/k move  h/l sort  r reverse  c cached  s star  d delete  enter replay  q quit"
     } else {
-        "  •  j/k move  h/l sort  r reverse  s star  d delete  enter replay  p/esc close"
+        "  •  j/k move  h/l sort  r reverse  c cached  s star  d delete  enter replay  p/esc close"
     };
     let header = vec![Line::from(vec![
         Span::styled(
@@ -1841,9 +1905,16 @@ fn draw_history_table(
     frame.render_widget(Paragraph::new(header), chunks[0]);
 
     if panel.rows.is_empty() {
+        // An empty list means two different things; saying "nothing played
+        // yet" while a filter is hiding the rows would be a lie.
+        let empty_message = if panel.cached_only && !panel.all_rows.is_empty() {
+            "Nothing is cached on disk. Press c to show everything."
+        } else {
+            "No songs played yet. Play something once and it will show up here."
+        };
         frame.render_widget(
             Paragraph::new(vec![Line::from(vec![Span::styled(
-                "No songs played yet. Play something once and it will show up here.",
+                empty_message,
                 Style::default().fg(Color::Rgb(180, 180, 200)),
             )])]),
             chunks[1],
@@ -1851,6 +1922,7 @@ fn draw_history_table(
     } else {
         let widths = [
             Constraint::Length(1),  // favorite marker
+            Constraint::Length(1),  // cache marker
             Constraint::Min(20),    // title — flexes with terminal width
             Constraint::Length(10), // platform
             Constraint::Length(16), // last played: YYYY-MM-DD HH:MM
@@ -1863,6 +1935,7 @@ fn draw_history_table(
             .fg(header_color)
             .add_modifier(Modifier::BOLD);
         let header_row = Row::new(vec![
+            Cell::from(""),
             Cell::from(""),
             Cell::from("Title"),
             Cell::from("Platform"),
@@ -1886,8 +1959,21 @@ fn draw_history_table(
                         .style(Style::default().fg(Color::Rgb(255, 205, 140))),
                     RecordKind::Track => Cell::from(row.title.clone()),
                 };
+                // ● on disk, ○ downloadable but absent, blank for sources
+                // that never cache — a missing file only means something
+                // where a file was possible in the first place.
+                let cache_cell = match panel.cache_state(row) {
+                    CacheState::Cached => {
+                        Cell::from("●").style(Style::default().fg(Color::Rgb(110, 190, 130)))
+                    }
+                    CacheState::NotCached => {
+                        Cell::from("○").style(Style::default().fg(Color::Rgb(110, 110, 135)))
+                    }
+                    CacheState::NotApplicable => Cell::from(" "),
+                };
                 Row::new(vec![
                     Cell::from(marker).style(Style::default().fg(Color::Yellow)),
+                    cache_cell,
                     title_cell,
                     Cell::from(row.platform.clone()).style(dim_style),
                     Cell::from(last_played).style(dim_style),
@@ -2309,6 +2395,7 @@ mod tests {
             sort_field: HistorySortField::TimePlayed,
             descending: true,
             pending_delete: false,
+            ..HistoryPanelState::fresh()
         };
         let warning = sample_warning();
         terminal
@@ -2344,6 +2431,7 @@ mod tests {
             sort_field: HistorySortField::LastPlayed,
             descending: true,
             pending_delete: false,
+            ..HistoryPanelState::fresh()
         };
         terminal
             .draw(|frame| draw_history_browser(frame, &panel, None))
@@ -2351,6 +2439,119 @@ mod tests {
         assert!(buffer_contains(&terminal, "≡ Destiny Original Soundtrack"));
         assert!(buffer_contains(&terminal, "The Path"));
         assert!(!buffer_contains(&terminal, "≡ The Path"));
+    }
+
+    #[test]
+    fn history_table_marks_cached_missing_and_not_applicable_rows() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let row = |title: &str, replay_target: &str, platform: &str| HistoryRow {
+            track_key: title.to_string(),
+            replay_target: replay_target.to_string(),
+            title: title.to_string(),
+            platform: platform.into(),
+            is_favorite: false,
+            play_count: 1,
+            total_play_seconds: 0,
+            first_played_at: 0,
+            last_played_at: 0,
+            last_played_computer: String::new(),
+            kind: RecordKind::Track,
+        };
+        let mut panel = HistoryPanelState {
+            cached_ids: HashSet::from(["onDisk".to_string()]),
+            ..HistoryPanelState::fresh()
+        };
+        panel.all_rows = vec![
+            row("Cached One", "https://www.youtube.com/watch?v=onDisk", "YouTube"),
+            row("Missing One", "https://www.youtube.com/watch?v=gone", "YouTube"),
+            row("Streamed", "spotify:track:abc", "Spotify"),
+        ];
+        panel.rows = panel.all_rows.clone();
+
+        assert_eq!(panel.cache_state(&panel.rows[0]), CacheState::Cached);
+        assert_eq!(panel.cache_state(&panel.rows[1]), CacheState::NotCached);
+        assert_eq!(panel.cache_state(&panel.rows[2]), CacheState::NotApplicable);
+
+        terminal
+            .draw(|frame| draw_history_browser(frame, &panel, None))
+            .unwrap();
+        assert!(buffer_contains(&terminal, "●"), "cached rows get a filled dot");
+        assert!(buffer_contains(&terminal, "○"), "missing rows get a hollow dot");
+    }
+
+    #[test]
+    fn cached_only_filter_hides_uncached_rows_and_keeps_selection_valid() {
+        let row = |title: &str, replay_target: &str| HistoryRow {
+            track_key: title.to_string(),
+            replay_target: replay_target.to_string(),
+            title: title.to_string(),
+            platform: "YouTube".into(),
+            is_favorite: false,
+            play_count: 1,
+            total_play_seconds: 0,
+            first_played_at: 0,
+            last_played_at: 0,
+            last_played_computer: String::new(),
+            kind: RecordKind::Track,
+        };
+        let mut panel = HistoryPanelState {
+            cached_ids: HashSet::from(["onDisk".to_string()]),
+            ..HistoryPanelState::fresh()
+        };
+        panel.all_rows = vec![
+            row("Missing One", "https://www.youtube.com/watch?v=gone"),
+            row("Cached One", "https://www.youtube.com/watch?v=onDisk"),
+        ];
+        panel.rows = panel.all_rows.clone();
+        panel.selected = 1;
+
+        panel.toggle_cached_only();
+        assert_eq!(panel.rows.len(), 1);
+        assert_eq!(panel.rows[0].title, "Cached One");
+        assert_eq!(panel.selected, 0, "the selected row followed the filter");
+
+        panel.toggle_cached_only();
+        assert_eq!(panel.rows.len(), 2);
+        assert_eq!(
+            panel.rows[panel.selected].title,
+            "Cached One",
+            "and stayed selected on the way back"
+        );
+    }
+
+    #[test]
+    fn selection_is_clamped_when_the_filter_empties_the_list() {
+        let mut panel = HistoryPanelState::fresh();
+        panel.all_rows = vec![HistoryRow {
+            track_key: "a".into(),
+            replay_target: "https://www.youtube.com/watch?v=gone".into(),
+            title: "Missing".into(),
+            platform: "YouTube".into(),
+            is_favorite: false,
+            play_count: 1,
+            total_play_seconds: 0,
+            first_played_at: 0,
+            last_played_at: 0,
+            last_played_computer: String::new(),
+            kind: RecordKind::Track,
+        }];
+        panel.rows = panel.all_rows.clone();
+
+        panel.toggle_cached_only();
+        assert!(panel.rows.is_empty());
+        assert_eq!(panel.selected, 0);
+
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| draw_history_browser(frame, &panel, None))
+            .unwrap();
+        assert!(
+            buffer_contains(&terminal, "Nothing is cached on disk"),
+            "an empty filtered list must not claim nothing has ever played"
+        );
+        assert!(!buffer_contains(&terminal, "No songs played yet"));
     }
 
     #[test]

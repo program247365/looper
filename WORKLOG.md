@@ -419,3 +419,34 @@
   resolve rail); manual smoke test of the full browser flow still to be
   done by Kevin (creds file aside → modal → enter → browser → resume).
 - Released as v0.14.3: tag + arm64 CI binary + Homebrew tap formula updated.
+
+## 2026-09-04: Non-fatal download failures + a visible, manageable audio cache
+- A yt-dlp 403 mid-download crashed the whole app: `prepare_track_for_playback`
+  returned `Err`, which `?`-propagated to `main` and color-eyre printed a
+  report over the torn-down TUI. Resolve-time failures were already recoverable
+  (`ResolveStartupOutcome::Failed` → modal); download-time failures were not.
+  The signatures made it inevitable — `Result<bool>` where the bool only meant
+  "user quit" left no way to say "this track failed, keep going".
+- Fix: `TrackPrep::{Ready,Quit,Failed}` + a "download failed" modal offering
+  retry / skip / back / delete row / quit. Retry earns its place: the 403 that
+  prompted this was transient and the same URL succeeded on a re-run minutes
+  later. `LoopAction::BackToHistory` and `TracksOutcome` replace the
+  `Option<String>` that conflated "quit" with "done".
+- New `src/cache.rs`. The hard part was identity: cache files are `<id>.<ext>`
+  but history rows only store a URL, and SoundCloud ids never appear in one.
+  Solved with a sidecar `index.json` in the cache dir written at every
+  successful download, plus URL-derived YouTube ids so existing history got
+  glyphs immediately rather than only after a re-download.
+- History browser now shows `●` cached / `○` not / blank for sources that never
+  cache, and `c` filters to cached rows. `NotApplicable` as a distinct state
+  was the call worth making — `○` on a Spotify row would be a lie.
+- `looper cache list` / `delete <id|url|all>` (`--yes` skips confirmation).
+  Directory scan is the source of truth; the index only adds names, so orphan
+  files still list and delete.
+- Verified against the real app, not just tests: drove the TUI through a pty to
+  confirm the glyph column and the live `c` filter, and round-tripped a real
+  yt-dlp download through `cache list` → `delete <url>` → `delete all --yes`.
+- Revisit next time: the history controls line now truncates on narrow
+  terminals (pre-existing, nudged worse by `c cached`) — worth a compact
+  variant. Also: looper still never prunes its own cache, so a long-lived
+  install grows without bound; `cache list` at least makes that visible now.

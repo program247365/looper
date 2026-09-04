@@ -31,9 +31,11 @@ pub struct SyncWarning {
     pub reason: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum HistorySortField {
     TimePlayed,
+    /// The default: a freshly opened panel shows what just played on top.
+    #[default]
     LastPlayed,
     Favorites,
     Platform,

@@ -26,6 +26,7 @@ use ratatui_image::picker::Picker;
 use crate::audio::AudioPlayer;
 use crate::download::{DownloadEvent, LoadingPhase};
 use crate::media_controls::MediaSessionHandle;
+use crate::cache;
 use crate::playback_input::PlaybackInput;
 use crate::plugin::{self, hypem, ytdlp, TrackInfo};
 use crate::quips::startup_quip;
@@ -262,6 +263,7 @@ fn browse_history_session(
                         panel.descending = !panel.descending;
                         refresh_history_panel(&mut panel, &storage)?;
                     }
+                    KeyCommand::HistoryToggleCached => panel.toggle_cached_only(),
                     KeyCommand::HistoryToggleFavorite => {
                         if let Some(row) = panel.rows.get(panel.selected) {
                             storage.lock().unwrap().toggle_favorite(&row.track_key)?;
@@ -1120,6 +1122,13 @@ fn dispatch_command(
             }
             Ok(None)
         }
+        KeyCommand::HistoryToggleCached => {
+            if let Some(panel) = state.history_panel.as_mut() {
+                panel.toggle_cached_only();
+                *needs_render = true;
+            }
+            Ok(None)
+        }
         KeyCommand::HistoryReplay => {
             if let Some(panel) = &state.history_panel {
                 if let Some(row) = panel.rows.get(panel.selected) {
@@ -1412,6 +1421,7 @@ pub(crate) enum KeyCommand {
     HistorySortNext,
     HistorySortPrev,
     HistoryReverse,
+    HistoryToggleCached,
     HistoryReplay,
     HistoryToggleFavorite,
     HistoryDelete,
@@ -1454,6 +1464,8 @@ fn handle_key_event(key: KeyEvent, state: &AppState) -> KeyCommand {
             (KeyCode::Char('q'), _) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
                 KeyCommand::Quit
             }
+            // After the Ctrl-C arm on purpose — both are `Char('c')`.
+            (KeyCode::Char('c'), _) => KeyCommand::HistoryToggleCached,
             _ => KeyCommand::None,
         }
     } else {
@@ -1499,6 +1511,8 @@ fn handle_history_browser_key_event(key: KeyEvent, panel: &HistoryPanelState) ->
         (KeyCode::Char('/'), _) => KeyCommand::SearchOpen,
         (KeyCode::Enter, _) if !panel.rows.is_empty() => KeyCommand::HistoryReplay,
         (KeyCode::Char('q'), _) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => KeyCommand::Quit,
+        // After the Ctrl-C arm on purpose — both are `Char('c')`.
+        (KeyCode::Char('c'), _) => KeyCommand::HistoryToggleCached,
         _ => KeyCommand::None,
     }
 }
@@ -1581,15 +1595,13 @@ fn toggle_history_panel(state: &mut AppState, storage: &SharedStorage) -> Result
 }
 
 fn refresh_history_panel(panel: &mut HistoryPanelState, storage: &SharedStorage) -> Result<()> {
-    panel.rows = storage
+    let rows = storage
         .lock()
         .unwrap()
         .list_history(panel.sort_field, panel.descending)?;
-    if panel.rows.is_empty() {
-        panel.selected = 0;
-    } else {
-        panel.selected = panel.selected.min(panel.rows.len() - 1);
-    }
+    // Re-reads the cache too, so a track that just finished downloading picks
+    // up its ● without a restart.
+    panel.set_rows(rows);
     Ok(())
 }
 
@@ -2126,6 +2138,13 @@ fn prefetch_worker_loop(tracks: Arc<Mutex<Vec<TrackInfo>>>, receiver: Receiver<P
             Ok(local_path) => {
                 if let Ok(mut tracks) = tracks.lock() {
                     if let Some(track) = tracks.get_mut(task.idx) {
+                        cache::record_in(
+                            &cache_dir,
+                            &task.source_url,
+                            &local_path,
+                            &task.title,
+                            track.service.as_deref().unwrap_or("Online"),
+                        );
                         track.playback = PlaybackInput::file(local_path);
                         track.pending_download = None;
                         eprintln!("Cached: {}", track.title);
@@ -2241,6 +2260,13 @@ fn prepare_track_for_playback(
                     if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                         track.thumbnail_path = ytdlp::thumbnail_for(&cache_dir, stem);
                     }
+                    cache::record_in(
+                        &cache_dir,
+                        &pending.source_url,
+                        &path,
+                        &track.title,
+                        track.service.as_deref().unwrap_or("Online"),
+                    );
                     track.playback = PlaybackInput::file(path);
                     track.pending_download = None;
                     return Ok(TrackPrep::Ready);
@@ -2599,6 +2625,7 @@ mod tests {
             sort_field: HistorySortField::TimePlayed,
             descending: true,
             pending_delete: false,
+            ..HistoryPanelState::fresh()
         };
         assert_eq!(
             handle_history_browser_key_event(
@@ -2711,6 +2738,7 @@ mod tests {
             sort_field: HistorySortField::TimePlayed,
             descending: true,
             pending_delete: false,
+            ..HistoryPanelState::fresh()
         });
 
         assert_eq!(
@@ -2771,6 +2799,7 @@ mod tests {
             sort_field: HistorySortField::TimePlayed,
             descending: true,
             pending_delete: false,
+            ..HistoryPanelState::fresh()
         };
 
         assert_eq!(
@@ -2797,6 +2826,7 @@ mod tests {
             sort_field: HistorySortField::TimePlayed,
             descending: true,
             pending_delete: false,
+            ..HistoryPanelState::fresh()
         };
 
         assert_eq!(
@@ -2827,6 +2857,7 @@ mod tests {
             sort_field: HistorySortField::TimePlayed,
             descending: true,
             pending_delete,
+            ..HistoryPanelState::fresh()
         }
     }
 
@@ -2850,6 +2881,7 @@ mod tests {
             sort_field: HistorySortField::TimePlayed,
             descending: true,
             pending_delete: false,
+            ..HistoryPanelState::fresh()
         };
         assert_eq!(
             handle_history_browser_key_event(
@@ -2857,6 +2889,26 @@ mod tests {
                 &panel
             ),
             KeyCommand::None
+        );
+    }
+
+    #[test]
+    fn c_filters_by_cache_without_swallowing_ctrl_c() {
+        let panel = panel_with_one_row(false);
+        assert_eq!(
+            handle_history_browser_key_event(
+                KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE),
+                &panel
+            ),
+            KeyCommand::HistoryToggleCached
+        );
+        // Both are `Char('c')`, so arm order decides this one.
+        assert_eq!(
+            handle_history_browser_key_event(
+                KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+                &panel
+            ),
+            KeyCommand::Quit
         );
     }
 

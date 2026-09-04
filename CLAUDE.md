@@ -104,6 +104,10 @@ Tap repo: https://github.com/program247365/homebrew-tap
 - `src/macos_runloop.rs` — macOS-only. Spawns the TUI body on a `looper-tui` worker thread and runs `NSApp.run()` on the main thread. The worker calls `std::process::exit` on completion to terminate the run loop. Activation policy is `Accessory` so looper does not appear in the Dock.
 - `src/tui.rs` — playback TUI and loading TUI rendering
 - `src/download.rs` — loading/progress state models and helpers for formatting bytes/speed/ETA
+- `src/cache.rs` — the downloaded-audio cache: a directory scan for what is on
+  disk, a sidecar `index.json` (`source_url → {id, title, service}`) written
+  after every successful download, and the `CacheState` classification the
+  history browser and `looper cache` both use. See "Cache model" below.
 - `src/plugin/` — remote service resolution and `yt-dlp` integration
 - `src/spotify/` — Spotify via librespot: shared session, OAuth login, metadata
   resolution, the librespot-`Sink`→rodio-`Source` bridge. `main.rs` routes the
@@ -194,6 +198,32 @@ uses librespot:
   demand: single tracks loop forever (listener re-`load`s on `EndOfTrack`),
   playlist tracks finish so `play_loop`'s `sink.empty()` advances to the next.
 
+### Cache model
+
+Cache files are named `<id>.<ext>` by yt-dlp, but a `HistoryRow` only stores the
+replay URL. YouTube ids are recoverable from the URL; SoundCloud's
+download-first fallback uses an internal number that never appears in one. So
+`cache::record_in` writes a `source_url → id` entry to `<cache_dir>/index.json`
+at every successful download (called from `prepare_track_for_playback` and
+`prefetch_worker_loop`, which have the title and service the index also stores).
+
+The index lives *in* the cache directory on purpose: wiping the cache takes the
+index with it. It is machine-local and deliberately stays out of the synced
+SQLite DB, for the same reason the volume setting does. **looper never prunes
+the cache itself** — it only grows until the user or the OS clears it, or
+`looper cache delete` is run.
+
+`CacheState` has three values, and the third matters: `NotApplicable` (Spotify,
+local files, collection rows) is distinct from `NotCached`, because a missing
+file only means something where a file was possible. The history table renders
+them `●` / `○` / blank. Directory scanning is the source of truth for what
+exists; the index only adds names, so a file with no index entry still lists
+(by id) and still deletes.
+
+`looper cache list` / `looper cache delete <id|url|all>` (`--yes` skips the
+`all` confirmation) live in `main.rs::cmd_cache`, printing to stdout like
+`looper config show`.
+
 ### Playback inputs
 
 `PlaybackInput` currently supports:
@@ -234,9 +264,18 @@ There are now two major UI modes:
   writes no per-track rows. A track inside a playlist earns its own row only via
   a deliberate act: starring it with `s` (`Storage::ensure_track_row`, born with
   `play_count` 0) or `l`-looping it (normal `record_play`).
-  Collection rows render with a `≡ ` title prefix and replay through the same
+  A `●`/`○` column marks whether a row's audio is cached (see "Cache model");
+  `c` filters the list to cached rows only — `HistoryPanelState` keeps
+  `all_rows` alongside the displayed `rows` so `selected` always indexes what
+  is drawn. Collection rows render with a `≡ ` title prefix and replay through the same
   rail — `enter` re-resolves the whole playlist. Deleting a collection row does
   not touch its tracks (no membership is stored).
+- "download failed" modal (`draw_download_error`) — shown when a track's audio
+  download fails *after* resolve succeeded. Offers `r` retry, `n` skip track
+  (playlists only), `esc` back to history, `d` prune the row, `q` quit. Retry
+  exists because these failures are often transient (an expired media URL, a
+  rate-limited player client) where the same URL succeeds seconds later. The
+  key map is a pure function (`download_failure_choice`) so it is unit-tested.
 - "track unavailable" modal (`draw_replay_error`) — non-fatal overlay shown when
   a replay target can't be resolved; `d` prunes the dead row, any other key
   returns to the history browser. Its detail line is the resolver's real error
@@ -314,6 +353,12 @@ There are now two major UI modes:
 - per-band AGC keeps the scatter visualizer lively across different mixes
 - YouTube currently favors reliability over immediacy: cached download-first instead of direct stream-first
 - remote loading is presented in-TUI instead of as plain stderr logging
+- a failed track **download** is not fatal either. `prepare_track_for_playback`
+  returns `TrackPrep::{Ready,Quit,Failed}` rather than `Result<bool>`, and
+  `play_tracks`/`loop_playlist` return `TracksOutcome` rather than an
+  `Option<String>` that conflated "quit" with "done" — that missing vocabulary
+  is why a transient yt-dlp 403 used to tear down the whole TUI from
+  `play_loop.rs`'s download path while resolve failures showed a modal.
 - an unresolvable replay target (private/removed/region-locked/expired live
   stream) is **not** fatal: `resolve_url_with_startup` returns
   `ResolveStartupOutcome::Failed`, `play_file_session` shows the "track

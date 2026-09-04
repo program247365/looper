@@ -3,6 +3,7 @@ use std::sync::mpsc;
 use structopt::StructOpt;
 
 mod audio;
+mod cache;
 mod download;
 #[cfg(target_os = "macos")]
 mod macos_runloop;
@@ -49,6 +50,10 @@ EXAMPLES:
     Play a HypeM track:
         looper play --url https://hypem.com/track/2d8a0/
 
+    Inspect or clear the downloaded audio cache:
+        looper cache list
+        looper cache delete all
+
 SUPPORTED SOURCES:
     Local files    .mp3, .wav, .flac, .ogg, and other formats supported by symphonia
     YouTube        Single videos and playlists
@@ -81,8 +86,14 @@ TUI CONTROLS:
     j / k          Navigate up / down
     h / l          Change sort column
     r              Reverse sort order
+    c              Show only tracks cached on disk
     s              Toggle favorite
-    Enter          Replay selected track"
+    d              Delete selected row
+    Enter          Replay selected track
+
+    A ● marks a track whose audio is cached, ○ one that would be downloaded.
+    Sources that never cache (Spotify, local files) show neither.
+    Manage the cache with `looper cache list` / `looper cache delete`."
 )]
 struct Opt {
     #[structopt(subcommand)]
@@ -118,6 +129,16 @@ EXAMPLES:
         #[structopt(subcommand)]
         cmd: SpotifyCmd,
     },
+    /// Inspect and clear the downloaded audio cache
+    #[structopt(after_help = "\
+EXAMPLES:
+    looper cache list
+    looper cache delete xAR6N9N8e6U
+    looper cache delete all --yes")]
+    Cache {
+        #[structopt(subcommand)]
+        cmd: CacheCmd,
+    },
 }
 
 #[derive(StructOpt, Debug)]
@@ -127,6 +148,20 @@ enum SpotifyCmd {
     /// Run this once. Credentials are cached so future playback needs no
     /// re-login. Requires a Spotify Premium subscription.
     Login,
+}
+
+#[derive(StructOpt, Debug)]
+enum CacheCmd {
+    /// List every downloaded track, newest first, with its size on disk
+    List,
+    /// Delete one cached track by id (from `cache list`) or URL, or `all`
+    Delete {
+        /// A cache id, the URL the track was played from, or `all`
+        target: String,
+        /// Skip the confirmation prompt when deleting everything
+        #[structopt(short = "y", long = "yes")]
+        yes: bool,
+    },
 }
 
 #[derive(StructOpt, Debug)]
@@ -196,6 +231,8 @@ fn run_app(opt: Opt) -> Result<()> {
             Some(Command::Play { url }) => play_file(&url, ctx),
             Some(Command::Config { cmd }) => cmd_config(cmd),
             Some(Command::Spotify { cmd }) => cmd_spotify(cmd),
+        Some(Command::Cache { cmd }) => cmd_cache(cmd),
+            Some(Command::Cache { cmd }) => cmd_cache(cmd),
             None => browse_history(ctx),
         };
         match result {
@@ -235,6 +272,7 @@ fn run_app(opt: Opt) -> Result<()> {
         Some(Command::Play { url }) => play_file(&url, ctx),
         Some(Command::Config { cmd }) => cmd_config(cmd),
         Some(Command::Spotify { cmd }) => cmd_spotify(cmd),
+        Some(Command::Cache { cmd }) => cmd_cache(cmd),
         None => browse_history(ctx),
     }
 }
@@ -242,6 +280,125 @@ fn run_app(opt: Opt) -> Result<()> {
 fn cmd_spotify(cmd: SpotifyCmd) -> Result<()> {
     match cmd {
         SpotifyCmd::Login => spotify::login(),
+    }
+}
+
+fn cmd_cache(cmd: CacheCmd) -> Result<()> {
+    let cache_dir = plugin::cache_dir_path()?;
+    match cmd {
+        CacheCmd::List => {
+            let entries = cache::scan_in(&cache_dir);
+            if entries.is_empty() {
+                println!("No downloaded tracks cached in {}.", cache_dir.display());
+                return Ok(());
+            }
+            println!("{}\n", cache_dir.display());
+            println!(
+                "{:<14}  {:<48}  {:>9}  {}",
+                "ID", "TITLE", "SIZE", "AGE"
+            );
+            let mut total = 0_u64;
+            for entry in &entries {
+                total += entry.bytes;
+                let title = entry
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| "(not in index)".to_string());
+                println!(
+                    "{:<14}  {:<48}  {:>9}  {}",
+                    entry.id,
+                    truncate(&title, 48),
+                    format_bytes(entry.bytes),
+                    format_age(entry.modified),
+                );
+            }
+            println!(
+                "\n{} track{} · {} total",
+                entries.len(),
+                if entries.len() == 1 { "" } else { "s" },
+                format_bytes(total)
+            );
+        }
+        CacheCmd::Delete { target, yes } if target == "all" => {
+            let entries = cache::scan_in(&cache_dir);
+            if entries.is_empty() {
+                println!("Nothing to delete — the cache is already empty.");
+                return Ok(());
+            }
+            let total: u64 = entries.iter().map(|entry| entry.bytes).sum();
+            if !yes && !confirm(&format!(
+                "Delete all {} cached track{} ({})? [y/N] ",
+                entries.len(),
+                if entries.len() == 1 { "" } else { "s" },
+                format_bytes(total)
+            ))? {
+                println!("Cancelled.");
+                return Ok(());
+            }
+            let (removed, freed) = cache::delete_all_in(&cache_dir)?;
+            println!("Deleted {removed} track(s), freed {}.", format_bytes(freed));
+        }
+        CacheCmd::Delete { target, .. } => {
+            // Accept a URL as well as an id, since `cache list` shows both and
+            // a URL is what you have on hand after a failed download.
+            let id = cache::read_index_in(&cache_dir)
+                .id_for_url(&target)
+                .or_else(|| cache::youtube_id_from_url(&target))
+                .unwrap_or(target);
+            match cache::delete_in(&cache_dir, &id)? {
+                Some(freed) => println!("Deleted {id}, freed {}.", format_bytes(freed)),
+                None => {
+                    eprintln!("looper: nothing cached with id '{id}'.");
+                    eprintln!("Run `looper cache list` to see what is cached.");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn confirm(prompt: &str) -> Result<bool> {
+    use std::io::Write;
+    print!("{prompt}");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "Yes"))
+}
+
+fn truncate(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    format!("{kept}…")
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+fn format_age(modified: Option<std::time::SystemTime>) -> String {
+    let Some(elapsed) = modified.and_then(|time| time.elapsed().ok()) else {
+        return "-".to_string();
+    };
+    let secs = elapsed.as_secs();
+    match secs {
+        s if s < 3600 => format!("{}m ago", s / 60),
+        s if s < 86_400 => format!("{}h ago", s / 3600),
+        s => format!("{}d ago", s / 86_400),
     }
 }
 
