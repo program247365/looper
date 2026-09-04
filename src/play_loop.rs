@@ -35,7 +35,7 @@ use crate::storage::{
     Storage, SyncWarning,
 };
 use crate::tui::{
-    draw, draw_history_browser, draw_replay_error, draw_search_overlay, draw_spotify_login_prompt,
+    draw, draw_download_error, draw_history_browser, draw_replay_error, draw_search_overlay, draw_spotify_login_prompt,
     draw_spotify_login_wait, draw_startup, first_item, flatten_discography, flatten_results,
     last_item, next_item, prev_item, restore_terminal, setup_terminal, AppState, HistoryPanelState,
     ProgressTrack, SearchEntry, SearchFocus, SearchPanelState, SearchStatus,
@@ -446,8 +446,12 @@ fn play_file_session(
         };
 
         match next {
-            Some(replay_target) => current_url = replay_target,
-            None => {
+            TracksOutcome::Replay(replay_target) => current_url = replay_target,
+            TracksOutcome::BackToHistory => {
+                push_replica_best_effort(&storage);
+                return Ok(SessionOutcome::BackToHistory);
+            }
+            TracksOutcome::Quit => {
                 push_replica_best_effort(&storage);
                 return Ok(SessionOutcome::Quit);
             }
@@ -482,6 +486,47 @@ enum ResolveFailure {
 }
 
 /// Shows a non-fatal modal when a history entry can't be resolved, and lets the
+/// Modal for a failed audio download. Unlike `handle_unresolvable_replay`
+/// this stays open until the user picks one of the offered keys — there are
+/// five distinct outcomes here, so dismissing on "any key" would be a trap.
+/// `[d]` prunes the history row and then backs out like `[esc]`.
+fn handle_download_failure(
+    terminal: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<std::io::Stdout>>,
+    title_state: &mut TitleState,
+    storage: &SharedStorage,
+    track: &TrackInfo,
+    message: &str,
+    is_playlist: bool,
+) -> Result<DownloadFailureChoice> {
+    let title = truncate_title(&track.title, 60);
+    let detail = if message.is_empty() {
+        "The download failed. It may be a transient error — try again.".to_string()
+    } else {
+        truncate_title(message, 62)
+    };
+    title_state.set("looper — download failed".to_string())?;
+
+    loop {
+        terminal.draw(|frame| draw_download_error(frame, &title, &detail, is_playlist))?;
+        if event::poll(Duration::from_millis(30))? {
+            if let Event::Key(key) = event::read()? {
+                let Some(choice) = download_failure_choice(key, is_playlist) else {
+                    continue;
+                };
+                if choice == DownloadFailureChoice::DeleteRow {
+                    if let Some(replay_target) = &track.source_url {
+                        storage
+                            .lock()
+                            .unwrap()
+                            .delete_by_replay_target(replay_target)?;
+                    }
+                }
+                return Ok(choice);
+            }
+        }
+    }
+}
+
 /// user prune the dead row with `d`. Returns once the user dismisses it.
 fn handle_unresolvable_replay(
     terminal: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<std::io::Stdout>>,
@@ -700,6 +745,54 @@ enum LoopAction {
     /// advancing the playlist.
     LoopCurrentTrack,
     ReplayTarget(String),
+    /// A recoverable failure (today: a failed audio download) that the user
+    /// chose to back out of. Abandons playback without quitting the app.
+    BackToHistory,
+}
+
+/// Why `play_tracks` returned. Replaces an earlier `Option<String>` that
+/// conflated "user quit" with "abandoned this track" — a distinction the
+/// download-failure modal needs in order to fall back to the history browser.
+enum TracksOutcome {
+    Quit,
+    BackToHistory,
+    Replay(String),
+}
+
+/// Outcome of preparing a track's audio for playback. `Failed` exists so a
+/// download error is a value the caller can act on rather than an `Err` that
+/// unwinds the whole app.
+enum TrackPrep {
+    Ready,
+    Quit,
+    Failed(String),
+}
+
+/// What the download-failure modal does with a keypress. Split out from the
+/// event loop so the key map is testable without a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DownloadFailureChoice {
+    Retry,
+    SkipTrack,
+    BackToHistory,
+    DeleteRow,
+    Quit,
+}
+
+/// `None` means the key is unhandled and the modal stays open. `is_playlist`
+/// gates `[n]`, which has no meaning for a single track.
+fn download_failure_choice(key: KeyEvent, is_playlist: bool) -> Option<DownloadFailureChoice> {
+    match (key.code, key.modifiers) {
+        (KeyCode::Char('c'), KeyModifiers::CONTROL) => Some(DownloadFailureChoice::Quit),
+        (KeyCode::Char('r') | KeyCode::Char('R'), _) => Some(DownloadFailureChoice::Retry),
+        (KeyCode::Char('n') | KeyCode::Char('N'), _) if is_playlist => {
+            Some(DownloadFailureChoice::SkipTrack)
+        }
+        (KeyCode::Char('d') | KeyCode::Char('D'), _) => Some(DownloadFailureChoice::DeleteRow),
+        (KeyCode::Char('q') | KeyCode::Char('Q'), _) => Some(DownloadFailureChoice::Quit),
+        (KeyCode::Esc, _) => Some(DownloadFailureChoice::BackToHistory),
+        _ => None,
+    }
 }
 
 struct TitleState {
@@ -1636,7 +1729,7 @@ fn play_tracks(
     ctx: &PlaybackContext,
     sync_warning: Option<&SyncWarning>,
     picker: Option<&Picker>,
-) -> Result<Option<String>> {
+) -> Result<TracksOutcome> {
     if is_playlist {
         // The collection itself is history too: record the playlist/album row
         // at launch, keyed by the URL the user asked for so `enter` replays it.
@@ -1669,11 +1762,12 @@ fn play_tracks(
             sync_warning,
             picker,
         )? {
-            LoopAction::Quit => Ok(None),
+            LoopAction::Quit => Ok(TracksOutcome::Quit),
             LoopAction::NextTrack | LoopAction::PreviousTrack | LoopAction::LoopCurrentTrack => {
-                Ok(None)
+                Ok(TracksOutcome::Quit)
             }
-            LoopAction::ReplayTarget(target) => Ok(Some(target)),
+            LoopAction::ReplayTarget(target) => Ok(TracksOutcome::Replay(target)),
+            LoopAction::BackToHistory => Ok(TracksOutcome::BackToHistory),
         }
     }
 }
@@ -1687,7 +1781,7 @@ fn loop_playlist(
     ctx: &PlaybackContext,
     sync_warning: Option<&SyncWarning>,
     picker: Option<&Picker>,
-) -> Result<Option<String>> {
+) -> Result<TracksOutcome> {
     let mut tracks = initial_tracks;
     loop {
         let shared_tracks = Arc::new(Mutex::new(tracks));
@@ -1720,7 +1814,8 @@ fn loop_playlist(
                 sync_warning,
                 picker,
             )? {
-                LoopAction::Quit => return Ok(None),
+                LoopAction::Quit => return Ok(TracksOutcome::Quit),
+                LoopAction::BackToHistory => return Ok(TracksOutcome::BackToHistory),
                 LoopAction::NextTrack => {
                     idx += 1;
                     solo_loop = false;
@@ -1731,7 +1826,7 @@ fn loop_playlist(
                 }
                 // `l` detour: same index, next pass plays it as a solo loop.
                 LoopAction::LoopCurrentTrack => solo_loop = true,
-                LoopAction::ReplayTarget(target) => return Ok(Some(target)),
+                LoopAction::ReplayTarget(target) => return Ok(TracksOutcome::Replay(target)),
             }
         }
 
@@ -1790,16 +1885,38 @@ fn play_single_track(
     sync_warning: Option<&SyncWarning>,
     picker: Option<&Picker>,
 ) -> Result<LoopAction> {
-    if prepare_track_for_playback(
-        terminal,
-        &mut track,
-        track_index,
-        total_tracks,
-        is_playlist,
-        title_state,
-        sync_warning,
-    )? {
-        return Ok(LoopAction::Quit);
+    loop {
+        match prepare_track_for_playback(
+            terminal,
+            &mut track,
+            track_index,
+            total_tracks,
+            is_playlist,
+            title_state,
+            sync_warning,
+        )? {
+            TrackPrep::Ready => break,
+            TrackPrep::Quit => return Ok(LoopAction::Quit),
+            // A failed download is recoverable: let the user retry, skip, or
+            // back out instead of unwinding the whole app.
+            TrackPrep::Failed(message) => {
+                match handle_download_failure(
+                    terminal,
+                    title_state,
+                    &storage,
+                    &track,
+                    &message,
+                    is_playlist,
+                )? {
+                    DownloadFailureChoice::Retry => continue,
+                    DownloadFailureChoice::SkipTrack => return Ok(LoopAction::NextTrack),
+                    DownloadFailureChoice::DeleteRow | DownloadFailureChoice::BackToHistory => {
+                        return Ok(LoopAction::BackToHistory)
+                    }
+                    DownloadFailureChoice::Quit => return Ok(LoopAction::Quit),
+                }
+            }
+        }
     }
 
     render_track_startup(
@@ -2030,7 +2147,7 @@ fn prepare_track_for_playback(
     is_playlist: bool,
     title_state: &mut TitleState,
     sync_warning: Option<&SyncWarning>,
-) -> Result<bool> {
+) -> Result<TrackPrep> {
     if let PlaybackInput::File(path) = &track.playback {
         if path.exists() {
             // Audio is already cached. Backfill the thumbnail if it's missing
@@ -2051,7 +2168,7 @@ fn prepare_track_for_playback(
                 }
             }
             track.pending_download = None;
-            return Ok(false);
+            return Ok(TrackPrep::Ready);
         }
     }
 
@@ -2076,7 +2193,7 @@ fn prepare_track_for_playback(
     }
 
     let Some(pending) = track.pending_download.clone() else {
-        return Ok(false);
+        return Ok(TrackPrep::Ready);
     };
     let cache_dir = plugin::cache_dir_path()?;
     let (sender, receiver) = mpsc::channel();
@@ -2126,7 +2243,7 @@ fn prepare_track_for_playback(
                     }
                     track.playback = PlaybackInput::file(path);
                     track.pending_download = None;
-                    return Ok(false);
+                    return Ok(TrackPrep::Ready);
                 }
                 DownloadEvent::Error(message) => {
                     render_track_startup(
@@ -2142,7 +2259,7 @@ fn prepare_track_for_playback(
                         sync_warning,
                     )?;
                     thread::sleep(Duration::from_millis(900));
-                    return Err(color_eyre::eyre::eyre!(message));
+                    return Ok(TrackPrep::Failed(message));
                 }
             }
         }
@@ -2151,7 +2268,7 @@ fn prepare_track_for_playback(
             if let Event::Key(key) = event::read()? {
                 match (key.code, key.modifiers) {
                     (KeyCode::Char('q'), _) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
-                        return Ok(true);
+                        return Ok(TrackPrep::Quit);
                     }
                     _ => {}
                 }
@@ -2767,6 +2884,59 @@ mod tests {
                 &panel
             ),
             KeyCommand::HistoryDeleteCancel
+        );
+    }
+}
+
+#[cfg(test)]
+mod download_failure_tests {
+    use super::*;
+
+    #[test]
+    fn playlist_modal_maps_every_offered_key() {
+        let choice = |c: char| {
+            download_failure_choice(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), true)
+        };
+        assert_eq!(choice('r'), Some(DownloadFailureChoice::Retry));
+        assert_eq!(choice('n'), Some(DownloadFailureChoice::SkipTrack));
+        assert_eq!(choice('d'), Some(DownloadFailureChoice::DeleteRow));
+        assert_eq!(choice('q'), Some(DownloadFailureChoice::Quit));
+        assert_eq!(
+            download_failure_choice(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), true),
+            Some(DownloadFailureChoice::BackToHistory)
+        );
+    }
+
+    #[test]
+    fn uppercase_and_ctrl_c_are_honored() {
+        assert_eq!(
+            download_failure_choice(KeyEvent::new(KeyCode::Char('R'), KeyModifiers::NONE), true),
+            Some(DownloadFailureChoice::Retry)
+        );
+        assert_eq!(
+            download_failure_choice(
+                KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+                true
+            ),
+            Some(DownloadFailureChoice::Quit)
+        );
+    }
+
+    #[test]
+    fn single_track_modal_offers_no_skip() {
+        // Nothing to skip to outside a playlist, so `n` must not silently
+        // behave like one of the other choices.
+        assert_eq!(
+            download_failure_choice(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE), false),
+            None
+        );
+    }
+
+    #[test]
+    fn unrecognized_keys_keep_the_modal_open() {
+        assert_eq!(
+            download_failure_choice(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE), true),
+            None
         );
     }
 }

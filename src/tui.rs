@@ -699,6 +699,69 @@ pub fn draw_replay_error(frame: &mut ratatui::Frame, title: &str, detail: &str) 
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
+/// Modal shown when a track's audio download failed mid-startup. Unlike
+/// `draw_replay_error` this offers a retry, because download failures are
+/// often transient (an expired media URL, a rate-limited player client)
+/// where the same URL succeeds seconds later. `[n] skip` is omitted outside
+/// a playlist, where there is no next track to skip to.
+pub fn draw_download_error(
+    frame: &mut ratatui::Frame,
+    title: &str,
+    detail: &str,
+    is_playlist: bool,
+) {
+    frame.render_widget(Clear, frame.area());
+    let area = centered_area(frame.area(), 66, 10);
+    let key_style = Style::default()
+        .fg(Color::Rgb(255, 180, 80))
+        .add_modifier(Modifier::BOLD);
+    let label_style = Style::default().fg(Color::Rgb(150, 150, 170));
+
+    let mut keys = vec![
+        Span::styled("[r]", key_style),
+        Span::styled(" retry   ", label_style),
+    ];
+    if is_playlist {
+        keys.push(Span::styled("[n]", key_style));
+        keys.push(Span::styled(" skip track   ", label_style));
+    }
+    keys.push(Span::styled("[esc]", key_style));
+    keys.push(Span::styled(" history", label_style));
+
+    let lines = vec![
+        Line::from(vec![Span::styled(
+            "⚠  Download failed",
+            Style::default()
+                .fg(Color::Rgb(255, 120, 100))
+                .add_modifier(Modifier::BOLD),
+        )]),
+        Line::from(""),
+        Line::from(vec![Span::styled(
+            title.to_string(),
+            Style::default()
+                .fg(Color::Rgb(230, 230, 240))
+                .add_modifier(Modifier::BOLD),
+        )]),
+        Line::from(vec![Span::styled(
+            detail.to_string(),
+            Style::default().fg(Color::Rgb(170, 170, 190)),
+        )]),
+        Line::from(""),
+        Line::from(keys),
+        Line::from(vec![
+            Span::styled("[d]", key_style),
+            Span::styled(" remove from history   ", label_style),
+            Span::styled("[q]", key_style),
+            Span::styled(" quit", label_style),
+        ]),
+    ];
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" download failed ")
+        .style(Style::default().fg(Color::Rgb(170, 90, 90)));
+    frame.render_widget(Paragraph::new(lines).block(block), area);
+}
+
 /// Modal shown when resolve failed because the Spotify login is dead.
 pub fn draw_spotify_login_prompt(frame: &mut ratatui::Frame, detail: &str) {
     frame.render_widget(Clear, frame.area());
