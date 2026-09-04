@@ -270,6 +270,10 @@ There are now two major UI modes:
   is drawn. Collection rows render with a `≡ ` title prefix and replay through the same
   rail — `enter` re-resolves the whole playlist. Deleting a collection row does
   not touch its tracks (no membership is stored).
+- a dead end reached from `looper play --url X` falls through to the history
+  browser rather than exiting: `play_file` matches `SessionOutcome` and calls
+  `browse_history_session` on `BackToHistory`. Both recovery modals offer
+  "[esc] history", so that entry point has to open one. `q` still exits.
 - "download failed" modal (`draw_download_error`) — shown when a track's audio
   download fails *after* resolve succeeded. Offers `r` retry, `n` skip track
   (playlists only), `esc` back to history, `d` prune the row, `q` quit. Retry

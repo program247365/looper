@@ -58,7 +58,16 @@ pub fn browse_history(ctx: PlaybackContext) -> Result<()> {
 
 pub fn play_file(url: &str, ctx: PlaybackContext) -> Result<()> {
     run_terminal_session(|terminal, title_state, picker| {
-        play_file_session(terminal, title_state, url, &ctx, picker).map(|_| ())
+        // A dead end (unresolvable target, failed download) backs out to the
+        // history browser rather than to the shell — the modals offer
+        // "[esc] history", and on this entry point there is no browser to
+        // return to yet, so open one.
+        match play_file_session(terminal, title_state, url, &ctx, picker)? {
+            SessionOutcome::Quit => Ok(()),
+            SessionOutcome::BackToHistory => {
+                browse_history_session(terminal, title_state, &ctx, picker)
+            }
+        }
     })
 }
 
