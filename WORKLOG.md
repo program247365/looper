@@ -463,3 +463,8 @@
 - Released as v0.15.0 (minor, not patch — `looper cache` is a new CLI surface):
   tag + arm64 CI binary + Homebrew tap formula updated
   (sha256 27aed91f…03c0). `brew upgrade looper` gets it prebuilt.
+- Fixed the truncating controls line (the revisit item above): title and key
+  hints now get separate lines in both the browser header and the history
+  table, with `Wrap` for very narrow terminals. Neither block needed a layout
+  change — both already reserved rows they weren't using. Verified in tmux at
+  130 / 90 / 70 columns. Only cache pruning is still outstanding.
