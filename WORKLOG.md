@@ -460,3 +460,6 @@
   variant. Also: looper still never prunes its own cache, so a long-lived
   install grows without bound; `cache list` at least makes that visible now.
   Merged to main as three commits; no release cut yet.
+- Released as v0.15.0 (minor, not patch — `looper cache` is a new CLI surface):
+  tag + arm64 CI binary + Homebrew tap formula updated
+  (sha256 27aed91f…03c0). `brew upgrade looper` gets it prebuilt.
