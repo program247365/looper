@@ -446,12 +446,17 @@
 - Verified against the real app, not just tests: drove the TUI through a pty to
   confirm the glyph column and the live `c` filter, and round-tripped a real
   yt-dlp download through `cache list` → `delete <url>` → `delete all --yes`.
-- Revisit next time: the history controls line now truncates on narrow
-  terminals (pre-existing, nudged worse by `c cached`) — worth a compact
-  variant. Also: looper still never prunes its own cache, so a long-lived
-  install grows without bound; `cache list` at least makes that visible now.
 - Follow-up: `looper play --url X` hitting a dead end used to exit to the shell
   while the modal said "[esc] history" — `play_file` discarded the
   `SessionOutcome`. It now falls through to `browse_history_session`, so a
   failed URL lands you in your library instead of the prompt. `q` still exits.
   (Pre-existing for the older "track unavailable" modal too; both are fixed.)
+- Repro recipe for the modal (metadata must succeed while the download fails):
+  a stub `yt-dlp` earlier on `PATH` that exits 1 when it sees `-x` and otherwise
+  `exec`s the real one, driven under tmux with `send-keys`/`capture-pane`.
+  Worth turning into a project run-skill if we touch this rail again.
+- Revisit next time: the history controls line now truncates on narrow
+  terminals (pre-existing, nudged worse by `c cached`) — worth a compact
+  variant. Also: looper still never prunes its own cache, so a long-lived
+  install grows without bound; `cache list` at least makes that visible now.
+  Merged to main as three commits; no release cut yet.
