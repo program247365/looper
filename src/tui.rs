@@ -957,25 +957,23 @@ pub fn draw_history_browser(
         .split(area);
 
     let header = vec![
-        Line::from(vec![
-            Span::styled(
-                "Playlist History",
-                Style::default()
-                    .fg(Color::Rgb(255, 180, 80))
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                "  •  enter replay  j/k move  h/l sort  r reverse  c cached  s star  q quit",
-                Style::default().fg(Color::Rgb(150, 150, 170)),
-            ),
-        ]),
+        Line::from(vec![Span::styled(
+            "Playlist History",
+            Style::default()
+                .fg(Color::Rgb(255, 180, 80))
+                .add_modifier(Modifier::BOLD),
+        )]),
+        Line::from(vec![Span::styled(
+            "enter replay  j/k move  h/l sort  r reverse  c cached  s star  q quit",
+            Style::default().fg(Color::Rgb(150, 150, 170)),
+        )]),
         Line::from(vec![Span::styled(
             "No track is playing. Pick something from history to start the loop.",
             Style::default().fg(Color::Rgb(180, 180, 200)),
         )]),
     ];
     frame.render_widget(
-        Paragraph::new(header).block(
+        Paragraph::new(header).wrap(Wrap { trim: true }).block(
             Block::default()
                 .borders(Borders::ALL)
                 .style(Style::default().fg(Color::Rgb(90, 90, 120))),
@@ -1889,20 +1887,29 @@ fn draw_history_table(
         }
     );
     let controls = if area == frame.area() {
-        "  •  j/k move  h/l sort  r reverse  c cached  s star  d delete  enter replay  q quit"
+        "j/k move  h/l sort  r reverse  c cached  s star  d delete  enter replay  q quit"
     } else {
-        "  •  j/k move  h/l sort  r reverse  c cached  s star  d delete  enter replay  p/esc close"
+        "j/k move  h/l sort  r reverse  c cached  s star  d delete  enter replay  p/esc close"
     };
-    let header = vec![Line::from(vec![
-        Span::styled(
+    // Title and hints get their own lines: together they ran past 140 columns
+    // with the filter label showing, and the `p` overlay is only 88% wide.
+    // The block already reserves three rows, so this costs no layout.
+    let header = vec![
+        Line::from(vec![Span::styled(
             title,
             Style::default()
                 .fg(Color::White)
                 .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(controls, Style::default().fg(Color::Rgb(150, 150, 170))),
-    ])];
-    frame.render_widget(Paragraph::new(header), chunks[0]);
+        )]),
+        Line::from(vec![Span::styled(
+            controls,
+            Style::default().fg(Color::Rgb(150, 150, 170)),
+        )]),
+    ];
+    frame.render_widget(
+        Paragraph::new(header).wrap(Wrap { trim: true }),
+        chunks[0],
+    );
 
     if panel.rows.is_empty() {
         // An empty list means two different things; saying "nothing played
@@ -2552,6 +2559,53 @@ mod tests {
             "an empty filtered list must not claim nothing has ever played"
         );
         assert!(!buffer_contains(&terminal, "No songs played yet"));
+    }
+
+    #[test]
+    fn header_hints_are_not_truncated_on_a_narrow_terminal() {
+        // 100 columns: the hints used to share one line with the title, which
+        // ran 139+ chars with the filter active and clipped off the tail.
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut panel = HistoryPanelState::fresh();
+        panel.all_rows = vec![HistoryRow {
+            track_key: "a".into(),
+            replay_target: "https://www.youtube.com/watch?v=onDisk".into(),
+            title: "Cached One".into(),
+            platform: "YouTube".into(),
+            is_favorite: false,
+            play_count: 1,
+            total_play_seconds: 0,
+            first_played_at: 0,
+            last_played_at: 0,
+            last_played_computer: String::new(),
+            kind: RecordKind::Track,
+        }];
+        panel.cached_ids = HashSet::from(["onDisk".to_string()]);
+        panel.rows = panel.all_rows.clone();
+        // The filter label is what pushed the line over the edge.
+        panel.toggle_cached_only();
+
+        terminal
+            .draw(|frame| draw_history_browser(frame, &panel, None))
+            .unwrap();
+
+        assert!(buffer_contains(&terminal, "filter: cached"));
+        for hint in [
+            "j/k move",
+            "h/l sort",
+            "r reverse",
+            "c cached",
+            "s star",
+            "d delete",
+            "enter replay",
+            "q quit",
+        ] {
+            assert!(
+                buffer_contains(&terminal, hint),
+                "hint {hint:?} was clipped at 100 columns"
+            );
+        }
     }
 
     #[test]
