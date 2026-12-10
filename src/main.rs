@@ -231,7 +231,6 @@ fn run_app(opt: Opt) -> Result<()> {
             Some(Command::Play { url }) => play_file(&url, ctx),
             Some(Command::Config { cmd }) => cmd_config(cmd),
             Some(Command::Spotify { cmd }) => cmd_spotify(cmd),
-        Some(Command::Cache { cmd }) => cmd_cache(cmd),
             Some(Command::Cache { cmd }) => cmd_cache(cmd),
             None => browse_history(ctx),
         };

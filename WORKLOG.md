@@ -491,10 +491,6 @@
   `assets/macos/looper-icon{,-small}.svg`, compiled by `make icns`.
 - Verified end-to-end: CI packaging steps → fake Homebrew prefix → wrapper →
   card shows "Looper / sound.mp3" with the new icon badge.
-- Revisit: `cargo test` couldn't run (disk full, 122 MB free); run it, then
-  commit on `raycast-now-playing`, release (minor), and `make smoke-test`. The
-  formula change only lands via `make bump-formula` (pushes to the tap). Also:
-  `src/main.rs` macOS `run_app` has a duplicated `Command::Cache` match arm.
 
 ## 2026-12-10: Fallback cover now uses the looper mark; tests green
 - Raycast's card: large tile = the Now Playing artwork we send; corner badge =
@@ -504,7 +500,6 @@
   so installs that cached the old cover pick up the new one.
 - Freed disk (approved): cargo clean in looper/agentd/kdash/bh, brew cleanup,
   cargo registry caches. `cargo test`: 112 passed. Verified on the card.
-- Still to do: commit on `raycast-now-playing`, release (minor), smoke-test.
 
 ## 2026-12-10: Released v0.16.1 (Looper.app, icon, Raycast Now Playing)
 - Merged raycast-now-playing to main (fast-forward), README now leads with the icon.
@@ -518,6 +513,3 @@
 - `make smoke-test` passed; brew's bin/looper is the exec wrapper into
   Cellar/looper/0.16.1/Looper.app, and the Homebrew-installed build shows on
   Raycast's card with the icon badge.
-- Revisit: disk headroom (~15 GB free of 228 GB); the duplicated
-  `Command::Cache` arm in src/main.rs; Node 20 deprecation warning on
-  softprops/action-gh-release@v2.
