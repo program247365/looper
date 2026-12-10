@@ -528,3 +528,9 @@
   (OnceLock) by nearest-point match; the center dot is pinned to fill start.
 - Splash panel grew 18 → 20 rows (logo chunk 7 → 9).
 - Revisit: not yet eyeballed in a live terminal for color/contrast.
+
+## 2026-12-10: eyre 0.6.8 -> 0.6.14 (future-incompat bail! warning)
+- `bail!` in eyre 0.6.8 expands with a trailing `;`, which rustc flags when
+  used as an expression (match arm in `src/plugin/youtube.rs`; rust#79813,
+  will become a hard error). `cargo update -p eyre` -> 0.6.14 fixes it at the
+  source; lockfile-only, vergen pin untouched. Warning gone, 114 tests pass.
