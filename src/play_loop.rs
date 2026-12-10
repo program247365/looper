@@ -348,7 +348,8 @@ fn browse_history_session(
 fn fallback_cover() -> Option<std::path::PathBuf> {
     const COVER: &[u8] = include_bytes!("../assets/local-cover.png");
     let path = plugin::cache_dir_path().ok()?.join("local-cover.png");
-    if !path.exists() {
+    // Compare, not just exists(): a cover cached by an older release is replaced.
+    if std::fs::read(&path).ok().as_deref() != Some(COVER) {
         std::fs::write(&path, COVER).ok()?;
     }
     Some(path)
@@ -1979,9 +1980,10 @@ fn play_single_track(
     }
     let is_favorite = storage.lock().unwrap().favorite_for(&record.track_key)?;
 
-    // Any track that still has no artwork (e.g. HypeM, whose yt-dlp extractor
-    // exposes no thumbnail) falls back to the bundled cover so the header art
-    // box renders consistently rather than collapsing to the compact layout.
+    // Only tracks that end up with no artwork at all (a service page with no
+    // image, a failed thumbnail fetch) fall back to the bundled cover, so the
+    // header art box renders consistently rather than collapsing to the
+    // compact layout. Real service art always wins.
     if track.thumbnail_path.is_none() {
         track.thumbnail_path = fallback_cover();
     }
