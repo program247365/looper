@@ -534,3 +534,11 @@
   used as an expression (match arm in `src/plugin/youtube.rs`; rust#79813,
   will become a hard error). `cargo update -p eyre` -> 0.6.14 fixes it at the
   source; lockfile-only, vergen pin untouched. Warning gone, 114 tests pass.
+
+## 2026-12-10: Released v0.17.0 (icon-mark splash, eyre bump)
+- Version bumped by hand again (no cargo-edit, disk ~97% full).
+- `make release` timed out in `wait-for-release-assets`: the macOS runner sat
+  queued ~10 min, and the 90×10s wait (~15 min) can't cover queue + ~6 min
+  build. Tag/push were fine; ran `make bump-formula` after CI finished.
+  Revisit: lengthen that wait, or have it wait on `gh run watch` instead.
+- `make smoke-test` passed: Homebrew installs v0.17.0 Looper.app, --help OK.
