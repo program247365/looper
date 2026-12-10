@@ -165,20 +165,26 @@ release: ## Tag, push, wait for CI binaries, then update Homebrew tap
 	@echo "Tag pushed. CI will build binaries and create the GitHub release."
 	$(MAKE) bump-formula
 
-wait-for-release-assets: ## Wait until the arm64 tarball is attached to the GH release
-	@echo "Waiting for v$(VERSION) arm64 release asset..."
-	@for i in $$(seq 1 90); do \
-		ASSETS=$$(gh release view v$(VERSION) --repo program247365/looper --json assets --jq '.assets[].name' 2>/dev/null || true); \
-		ARM=$$(echo "$$ASSETS" | grep -c "looper-aarch64-apple-darwin.tar.gz" || true); \
-		if [ "$$ARM" = "1" ]; then \
-			echo "arm64 asset present."; \
-			exit 0; \
-		fi; \
-		printf "  (%02d/90) waiting... arm64=%s\n" "$$i" "$$ARM"; \
-		sleep 10; \
-	done; \
-	echo "Timed out waiting for release asset. Check: gh run list --repo program247365/looper"; \
-	exit 1
+wait-for-release-assets: ## Wait for the tag's Release CI run, then check the arm64 tarball is attached
+	@set -e; \
+	  echo "Finding the Release run for v$(VERSION)..."; \
+	  RUN_ID=""; \
+	  for i in $$(seq 1 24); do \
+	    RUN_ID=$$(gh run list --repo program247365/looper --workflow Release --branch v$(VERSION) --event push \
+	      --limit 1 --json databaseId --jq '.[0].databaseId // empty' 2>/dev/null || true); \
+	    [ -n "$$RUN_ID" ] && break; \
+	    sleep 5; \
+	  done; \
+	  if [ -z "$$RUN_ID" ]; then \
+	    echo "No Release run found for v$(VERSION) after 2 min. Is the tag pushed?"; exit 1; \
+	  fi; \
+	  echo "Watching run $$RUN_ID (queue time included; no timeout)..."; \
+	  gh run watch "$$RUN_ID" --repo program247365/looper --exit-status --interval 30 > /dev/null || \
+	    { echo "Release run $$RUN_ID failed: gh run view $$RUN_ID --repo program247365/looper --log-failed"; exit 1; }; \
+	  gh release view v$(VERSION) --repo program247365/looper --json assets --jq '.assets[].name' \
+	    | grep -qx "looper-aarch64-apple-darwin.tar.gz" || \
+	    { echo "Run succeeded but looper-aarch64-apple-darwin.tar.gz is not on v$(VERSION)"; exit 1; }; \
+	  echo "arm64 asset present."
 
 bump-formula: wait-for-release-assets ## Update tap formula with prebuilt arm64 URL + SHA256
 	@set -e; \

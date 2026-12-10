@@ -542,3 +542,12 @@
   build. Tag/push were fine; ran `make bump-formula` after CI finished.
   Revisit: lengthen that wait, or have it wait on `gh run watch` instead.
 - `make smoke-test` passed: Homebrew installs v0.17.0 Looper.app, --help OK.
+
+## 2026-12-10: Release wait now follows the CI run (gh run watch)
+- `wait-for-release-assets` finds the tag's Release run (polls up to 2 min for
+  it to appear), then `gh run watch --exit-status` with no timeout, so runner
+  queue time can no longer make `make release` give up. A failed run exits
+  with the `--log-failed` command to inspect; success still verifies the arm64
+  tarball is attached before `bump-formula` hashes it.
+- Tested: completed v0.17.0 run passes in ~2s; a nonexistent tag fails after 2 min.
+- Not yet exercised on a live (queued/in-progress) run — next release will.
