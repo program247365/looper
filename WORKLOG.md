@@ -505,3 +505,19 @@
 - Freed disk (approved): cargo clean in looper/agentd/kdash/bh, brew cleanup,
   cargo registry caches. `cargo test`: 112 passed. Verified on the card.
 - Still to do: commit on `raycast-now-playing`, release (minor), smoke-test.
+
+## 2026-12-10: Released v0.16.1 (Looper.app, icon, Raycast Now Playing)
+- Merged raycast-now-playing to main (fast-forward), README now leads with the icon.
+- v0.16.0 never built: `macos-14` runners are retired ("configuration not
+  supported"). Switched release CI to `macos-15`, shipped as v0.16.1, then
+  deleted the empty v0.16.0 release and its tag.
+- cargo-edit isn't installed and the disk is nearly full, so the version bump
+  was done by hand (Cargo.toml + looper's own Cargo.lock line). Don't run
+  `cargo metadata` without --no-deps when the registry cache is empty: it
+  re-downloads every crate source and filled the disk.
+- `make smoke-test` passed; brew's bin/looper is the exec wrapper into
+  Cellar/looper/0.16.1/Looper.app, and the Homebrew-installed build shows on
+  Raycast's card with the icon badge.
+- Revisit: disk headroom (~15 GB free of 228 GB); the duplicated
+  `Command::Cache` arm in src/main.rs; Node 20 deprecation warning on
+  softprops/action-gh-release@v2.
