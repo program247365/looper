@@ -1,4 +1,8 @@
-# Looper
+<p align="center">
+  <img src="assets/macos/looper-icon.png" width="160" height="160" alt="looper icon: visualizer dots tracing an infinity loop">
+</p>
+
+<h1 align="center">Looper</h1>
 
 **A terminal music player that loops anything — local files, [YouTube](https://www.youtube.com), [SoundCloud](https://soundcloud.com), [HypeM](https://hypem.com), and [Spotify](https://www.spotify.com) — with a real-time visualizer and native Now Playing integration for macOS.**
 
@@ -14,7 +18,7 @@ zone.
 - **Play from anywhere** — local files, [YouTube](https://www.youtube.com) (incl. live), [SoundCloud](https://soundcloud.com), [HypeM](https://hypem.com), and [Spotify](https://www.spotify.com) tracks, playlists, and albums
 - **Real-time visualizer** — a log-spaced FFT scatter with a fullscreen mode (`f`)
 - **Loops the way you want** — single tracks forever; playlists and albums play through, then repeat
-- **Native Now Playing** — album art, artist, and album in macOS Control Center / lock screen and Linux MPRIS, plus play/pause/next/previous media keys
+- **Native Now Playing** — album art, artist, and album in macOS Control Center / lock screen, [Raycast](https://www.raycast.com)'s Now Playing widget, and Linux MPRIS, plus play/pause/next/previous media keys
 - **Software volume** — `-`/`+` trim playback in ~2 dB steps below your hardware's coarse volume steps, persisted per machine
 - **Remembers everything** — SQLite-backed history and favorites, with optional cross-device sync
 - **Offline-first and resilient** — a fast local DB, cached downloads, automatic Spotify reconnect, and graceful handling of dead links

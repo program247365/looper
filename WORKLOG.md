@@ -468,3 +468,40 @@
   table, with `Wrap` for very narrow terminals. Neither block needed a layout
   change — both already reserved rows they weren't using. Verified in tmux at
   130 / 90 / 70 columns. Only cache pruning is still outstanding.
+
+## 2026-12-10: Show looper in Raycast's Now Playing widget (Looper.app + icon)
+- Root cause, found by reading Raycast's bundled backend and native strings:
+  Raycast's built-in Now Playing card uses its bundled MediaRemoteAdapter (perl
+  + DynaLoader workaround for the macOS 15.4 MediaRemote lockdown). The adapter
+  *did* list looper (`raycast_media_remote_players`), but Raycast's native layer
+  drops clients not running from inside an app bundle. Tested matrix:
+  bare binary ✗, re-signed bare binary with a real id ✗, + LaunchServices
+  registration ✗, symlink into the bundle ✗, exec from inside Looper.app ✓
+  (registration not needed). The empty card's play/pause still toggled looper
+  only because it sends a generic system play/pause.
+- Change: macOS now ships as `Looper.app` (`scripts/bundle-app.sh`, used by
+  `make bundle`/`make install`, CI and the formula's HEAD build). PATH entry is
+  an `exec` wrapper (`write_exec_script` in the formula), never a symlink.
+  Tarball adds LICENSE beside Looper.app so Homebrew doesn't cd into the lone
+  dir. `make install` drops the old dylib-relink loop (binary only links system
+  libs; editing a signed bundle's binary would break its signature).
+- Icon: Kevin picked the "scatter ∞" direction (visualizer dots laid along an
+  infinity curve) after two rounds of options. 16/32px slots use a simplified
+  single-stroke variant, verified in Raycast's corner badge. Sources:
+  `assets/macos/looper-icon{,-small}.svg`, compiled by `make icns`.
+- Verified end-to-end: CI packaging steps → fake Homebrew prefix → wrapper →
+  card shows "Looper / sound.mp3" with the new icon badge.
+- Revisit: `cargo test` couldn't run (disk full, 122 MB free); run it, then
+  commit on `raycast-now-playing`, release (minor), and `make smoke-test`. The
+  formula change only lands via `make bump-formula` (pushes to the tap). Also:
+  `src/main.rs` macOS `run_app` has a duplicated `Command::Cache` match arm.
+
+## 2026-12-10: Fallback cover now uses the looper mark; tests green
+- Raycast's card: large tile = the Now Playing artwork we send; corner badge =
+  Looper.app's icon (Raycast picks its size). So the "big icon" lever is the
+  fallback cover: `assets/local-cover.{svg,png}` is now the scatter-∞ mark,
+  full-bleed. `fallback_cover()` rewrites the cached copy when its bytes differ,
+  so installs that cached the old cover pick up the new one.
+- Freed disk (approved): cargo clean in looper/agentd/kdash/bh, brew cleanup,
+  cargo registry caches. `cargo test`: 112 passed. Verified on the card.
+- Still to do: commit on `raycast-now-playing`, release (minor), smoke-test.
