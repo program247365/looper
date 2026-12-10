@@ -513,3 +513,18 @@
 - `make smoke-test` passed; brew's bin/looper is the exec wrapper into
   Cellar/looper/0.16.1/Looper.app, and the Homebrew-installed build shows on
   Raycast's card with the icon badge.
+
+## 2026-12-10: Startup splash now draws the scatter-∞ icon mark
+- `src/startup_logo.rs` replaced the 5-row block "LOOPER" dither wordmark with
+  the icon's lemniscate as a 41×7 dot bitmap (`●` lit / `•` unlit) plus a
+  small "l o o p e r" wordmark. Colors are the icon's gradient stops, mapped
+  around the curve in the same order as the SVG.
+- Animation stays a pure fn of (frame, fraction): determinate progress fills
+  the loop dot by dot from the center crossing (just-lit dots flash white);
+  unknown progress runs a comet around the loop (~2.5s/lap).
+- Bitmap is hand-fixed (from a mirrored arc-length sampling) rather than
+  computed per frame — cell quantization made computed layouts jaggy, braille
+  looked fragmented. Each dot's position along the curve is derived once
+  (OnceLock) by nearest-point match; the center dot is pinned to fill start.
+- Splash panel grew 18 → 20 rows (logo chunk 7 → 9).
+- Revisit: not yet eyeballed in a live terminal for color/contrast.

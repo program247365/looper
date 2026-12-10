@@ -461,7 +461,7 @@ pub fn draw_startup(frame: &mut ratatui::Frame, state: &StartupScreenState) {
         area.width
     }
     .min(118);
-    let panel = centered_area(area, panel_width, 18);
+    let panel = centered_area(area, panel_width, 20);
     let panel_block = Block::default()
         .borders(Borders::ALL)
         .style(Style::default().fg(Color::Rgb(60, 60, 80)));
@@ -471,7 +471,7 @@ pub fn draw_startup(frame: &mut ratatui::Frame, state: &StartupScreenState) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(7),
+            Constraint::Length(9),
             Constraint::Length(if state.progress.is_some() { 6 } else { 4 }),
             Constraint::Min(0),
         ])
@@ -483,7 +483,7 @@ pub fn draw_startup(frame: &mut ratatui::Frame, state: &StartupScreenState) {
         .and_then(|p| p.progress.as_ref())
         .and_then(DownloadProgress::fraction);
     frame.render_widget(
-        Paragraph::new(crate::startup_logo::dither_logo(
+        Paragraph::new(crate::startup_logo::loop_mark(
             state.frame_count,
             logo_fraction,
         ))

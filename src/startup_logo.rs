@@ -1,179 +1,206 @@
-//! Animated "dither fade" startup logo.
+//! Animated startup mark: the app icon's "scatter ∞" drawn in dots.
 //!
-//! The `looper` wordmark resolves out of static as the track buffers: at 0%
-//! the logo is pure noise, at 100% it's a clean block wordmark. This ties the
-//! splash directly to the app's actual job — a signal tuning into focus.
+//! The icon (`assets/macos/looper-icon.svg`) is visualizer dots laid along a
+//! lemniscate with a gradient running around the curve. Here the same curve is
+//! a fixed dot bitmap, and each dot knows where it sits along the loop, so:
 //!
-//! Rendering is a pure function of `frame_count` (for shimmer) and the download
-//! `fraction` (for how much has resolved), so it has no state of its own and
-//! drops straight into the existing startup render path.
+//! - determinate progress fills the loop in, dot by dot, starting at the
+//!   center crossing — the splash tracks the buffer;
+//! - unknown progress sends a comet around the loop;
+//! - at 100% every dot is lit in its gradient color.
+//!
+//! Rendering is a pure function of `frame_count` and the download `fraction`,
+//! so it has no state of its own.
+
+use std::f32::consts::{FRAC_PI_2, TAU};
+use std::sync::OnceLock;
 
 use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
 };
 
-/// Wordmark bitmap: `#` is ink (part of the letters), everything else is field.
-/// Five rows of 3-wide block letters, single-space separated: L O O P E R.
-const LOGO: [&str; 5] = [
-    "#   ### ### ### ### ###",
-    "#   # # # # # # #   # #",
-    "#   # # # # ### ##  ## ",
-    "#   # # # # #   #   # #",
-    "### ### ### #   ### # #",
+/// The lemniscate sampled at terminal-cell resolution (cells are ~2:1, so
+/// horizontal neighbors sit two columns apart). `#` is a dot.
+const MARK: [&str; 7] = [
+    "    # # # # #               # # # # #    ",
+    "  #           # #       # #           #  ",
+    "#                 #   #                 #",
+    "#                   #                   #",
+    "#                 #   #                 #",
+    "  #           # #       # #           #  ",
+    "    # # # # #               # # # # #    ",
 ];
 
-/// Columns of static padding on each side of the word, so the noise has room
-/// to burn away from the edges inward as the logo resolves.
-const FIELD_PAD: usize = 10;
+const WORDMARK: &str = "l o o p e r";
 
-/// Static ramp, sparse to dense. Picked per-cell by the shimmer value.
-const SHADES: [char; 3] = ['░', '▒', '▓'];
+/// Gradient stops around the curve, copied from the icon. Index `i` is the
+/// color at curve parameter `t = i·π/4`: `t = 0` is the right tip, `π/2` the
+/// center heading up-left, `π` the left tip, `3π/2` the center heading up-right.
+const STOPS: [(u8, u8, u8); 9] = [
+    (0xeb, 0x6f, 0x92),
+    (0xf8, 0x8e, 0x74),
+    (0xff, 0xab, 0x61),
+    (0xff, 0xc6, 0x5a),
+    (0xce, 0xcc, 0x99),
+    (0x9a, 0xd0, 0xd2),
+    (0x83, 0xd8, 0x79),
+    (0xb9, 0x9e, 0x75),
+    (0xeb, 0x6f, 0x92),
+];
 
-/// How far past its reveal threshold a cell still counts as "just locked in".
-/// Cells in this band are the resolving wavefront and flash bright.
-const FLASH_WINDOW: f32 = 0.08;
+/// How much of the loop (as a fraction) a just-lit dot stays white-hot.
+const FLASH_WINDOW: f32 = 0.04;
+/// Comet length, as a fraction of the loop.
+const COMET_TAIL: f32 = 0.3;
+/// Loops per frame for the comet (~2.5s per lap at the ~30ms frame tick).
+const COMET_SPEED: f32 = 1.0 / 80.0;
+/// Brightness of a dot the fill or comet hasn't reached.
+const UNLIT: f32 = 0.22;
 
-/// Build the logo as ratatui lines, ready to drop into a centered `Paragraph`.
+/// Build the mark plus wordmark as ratatui lines for a centered `Paragraph`.
 ///
-/// `fraction` is the buffer/download progress in `0.0..=1.0`. `None` means the
-/// length is unknown (indeterminate) — the word stays solid with a faint
-/// drifting hiss in the field instead of resolving.
-pub fn dither_logo(frame_count: u64, fraction: Option<f64>) -> Vec<Line<'static>> {
-    let logo_w = LOGO[0].len();
-    let width = logo_w + FIELD_PAD * 2;
-
-    (0..LOGO.len())
-        .map(|row| {
-            let spans = (0..width)
-                .map(|col| {
-                    let is_ink = col
-                        .checked_sub(FIELD_PAD)
-                        .and_then(|c| LOGO[row].as_bytes().get(c))
-                        .map(|b| *b == b'#')
-                        .unwrap_or(false);
-                    cell_span(is_ink, row, col, width, frame_count, fraction)
+/// `fraction` is buffer/download progress in `0.0..=1.0`; `None` means the
+/// length is unknown.
+pub fn loop_mark(frame_count: u64, fraction: Option<f64>) -> Vec<Line<'static>> {
+    let order = fill_order();
+    let mut lines: Vec<Line<'static>> = MARK
+        .iter()
+        .enumerate()
+        .map(|(row, pattern)| {
+            let spans = pattern
+                .bytes()
+                .enumerate()
+                .map(|(col, b)| {
+                    if b == b'#' {
+                        dot_span(order[row][col], frame_count, fraction)
+                    } else {
+                        Span::raw(" ")
+                    }
                 })
                 .collect::<Vec<_>>();
             Line::from(spans)
         })
-        .collect()
+        .collect();
+    lines.push(Line::from(""));
+    lines.push(wordmark());
+    lines
 }
 
-fn cell_span(
-    is_ink: bool,
-    row: usize,
-    col: usize,
-    width: usize,
-    frame: u64,
-    fraction: Option<f64>,
-) -> Span<'static> {
+fn dot_span(key: f32, frame: u64, fraction: Option<f64>) -> Span<'static> {
+    let base = curve_color(key);
     match fraction {
-        // Determinate: each cell has a fixed reveal threshold, so the word
-        // dissolves in raggedly (grain order) rather than wiping uniformly.
         Some(p) => {
             let p = p.clamp(0.0, 1.0) as f32;
-            let threshold = reveal_threshold(row, col);
-            if p < threshold {
-                static_span(is_ink, row, col, frame)
-            } else if is_ink && p < 1.0 && p - threshold < FLASH_WINDOW && flickers(row, col, frame)
-            {
-                // Freshly crossed the threshold: pop white-hot for a frame
-                // before settling into the wordmark color.
-                flash_span()
+            if p >= 1.0 || key < p - FLASH_WINDOW {
+                lit(base, 1.0)
+            } else if key < p {
+                lit((255, 246, 230), 1.0)
             } else {
-                resolved_span(is_ink, col, width)
+                dim(base)
             }
         }
-        // Indeterminate: solid word + ambient hiss in the surrounding field.
         None => {
-            if is_ink {
-                resolved_span(true, col, width)
-            } else if noise01(row, col, (frame / 4) as usize) < 0.06 {
-                Span::styled("░", Style::default().fg(Color::Rgb(70, 70, 95)))
+            let head = (frame as f32 * COMET_SPEED).fract();
+            let behind = (head - key).rem_euclid(1.0);
+            if behind < COMET_TAIL {
+                lit(base, 1.0 - behind / COMET_TAIL * (1.0 - UNLIT))
             } else {
-                Span::raw(" ")
+                dim(base)
             }
         }
     }
 }
 
-/// A cell that has locked into its final state: a colored block for ink,
-/// empty space for field.
-fn resolved_span(is_ink: bool, col: usize, width: usize) -> Span<'static> {
-    if is_ink {
-        Span::styled(
-            "█",
-            Style::default()
-                .fg(ink_color(col, width))
-                .add_modifier(Modifier::BOLD),
-        )
-    } else {
-        Span::raw(" ")
-    }
-}
-
-/// White-hot block for a cell at the resolving wavefront.
-fn flash_span() -> Span<'static> {
+fn lit(rgb: (u8, u8, u8), brightness: f32) -> Span<'static> {
     Span::styled(
-        "█",
+        "●",
         Style::default()
-            .fg(Color::Rgb(255, 246, 230))
+            .fg(scale(rgb, brightness))
             .add_modifier(Modifier::BOLD),
     )
 }
 
-/// Per-frame twinkle gate so the wavefront sparkles instead of holding a
-/// steady bright band.
-fn flickers(row: usize, col: usize, frame: u64) -> bool {
-    noise01(row, col, frame as usize) > 0.5
+fn dim(rgb: (u8, u8, u8)) -> Span<'static> {
+    Span::styled("•", Style::default().fg(scale(rgb, UNLIT)))
 }
 
-/// A cell still buried in static. Ink cells get a warmer tint so the word's
-/// shape faintly pre-echoes through the noise before it resolves.
-fn static_span(is_ink: bool, row: usize, col: usize, frame: u64) -> Span<'static> {
-    let shimmer = noise01(row, col, (frame / 3) as usize);
-    let idx = ((shimmer * SHADES.len() as f32) as usize).min(SHADES.len() - 1);
-    let color = if is_ink {
-        Color::Rgb(150, 120, 90)
-    } else {
-        Color::Rgb(70, 70, 95)
-    };
-    Span::styled(SHADES[idx].to_string(), Style::default().fg(color))
+fn wordmark() -> Line<'static> {
+    let n = WORDMARK.chars().count();
+    let spans = WORDMARK
+        .chars()
+        .enumerate()
+        .map(|(i, c)| {
+            // Sweep the top half of the loop's palette: gold → amber → pink.
+            let key = 0.25 - 0.25 * i as f32 / (n - 1) as f32;
+            Span::styled(
+                c.to_string(),
+                Style::default()
+                    .fg(scale(curve_color(key), 1.0))
+                    .add_modifier(Modifier::BOLD),
+            )
+        })
+        .collect::<Vec<_>>();
+    Line::from(spans)
 }
 
-/// Warm amber→pink gradient across the wordmark, echoing the scatter palette.
-fn ink_color(col: usize, width: usize) -> Color {
-    let t = if width > 1 {
-        col as f32 / (width - 1) as f32
-    } else {
-        0.0
-    };
-    let g = (180.0 + t * (110.0 - 180.0)) as u8;
-    let b = (80.0 + t * (120.0 - 80.0)) as u8;
-    Color::Rgb(255, g, b)
+/// Color at a fill-order position (`0.0..1.0`, starting at the center crossing).
+fn curve_color(key: f32) -> (u8, u8, u8) {
+    let t = (key * TAU + FRAC_PI_2).rem_euclid(TAU);
+    let pos = t / TAU * (STOPS.len() - 1) as f32;
+    let i = (pos as usize).min(STOPS.len() - 2);
+    let f = pos - i as f32;
+    let (a, b) = (STOPS[i], STOPS[i + 1]);
+    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * f).round() as u8;
+    (mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2))
 }
 
-/// Fixed per-cell reveal point in `0.0..1.0`. Stable across frames so the
-/// dissolve order doesn't jitter as progress climbs.
-fn reveal_threshold(row: usize, col: usize) -> f32 {
-    hash(row, col, 0) as f32 / u32::MAX as f32
+fn scale((r, g, b): (u8, u8, u8), k: f32) -> Color {
+    let s = |c: u8| (c as f32 * k).round() as u8;
+    Color::Rgb(s(r), s(g), s(b))
 }
 
-/// Per-cell noise that drifts with `t`, for the shimmer in unresolved static.
-fn noise01(row: usize, col: usize, t: usize) -> f32 {
-    hash(row, col, t as u32) as f32 / u32::MAX as f32
-}
-
-fn hash(row: usize, col: usize, t: u32) -> u32 {
-    let mut h = (row as u32)
-        .wrapping_mul(2246822519)
-        .wrapping_add((col as u32).wrapping_mul(3266489917))
-        .wrapping_add(t.wrapping_mul(1664525));
-    h ^= h >> 13;
-    h = h.wrapping_mul(1274126177);
-    h ^= h >> 16;
-    h
+/// Each dot's position along the loop, in `0.0..1.0`, starting at the center
+/// crossing and heading up-left. Found by matching the dot to the nearest
+/// point of the lemniscate `x = cos t / (1 + sin²t)`, `y = sin t cos t / (1 + sin²t)`.
+fn fill_order() -> &'static [[f32; 41]; 7] {
+    static ORDER: OnceLock<[[f32; 41]; 7]> = OnceLock::new();
+    ORDER.get_or_init(|| {
+        const SAMPLES: usize = 2048;
+        const Y_MAX: f32 = 0.353_553_4; // max |y| of the lemniscate (1/(2√2))
+        let curve: Vec<(f32, f32, f32)> = (0..SAMPLES)
+            .map(|i| {
+                let t = TAU * i as f32 / SAMPLES as f32;
+                let d = 1.0 + t.sin().powi(2);
+                (t, t.cos() / d, t.sin() * t.cos() / d)
+            })
+            .collect();
+        let mut order = [[0.0; 41]; 7];
+        let (w, h) = (MARK[0].len() as f32 - 1.0, MARK.len() as f32 - 1.0);
+        for (row, pattern) in MARK.iter().enumerate() {
+            for (col, b) in pattern.bytes().enumerate() {
+                if b != b'#' {
+                    continue;
+                }
+                let x = col as f32 / w * 2.0 - 1.0;
+                let y = (row as f32 / h * 2.0 - 1.0) * Y_MAX;
+                // Scale y up so both axes weigh the same in the distance.
+                let (t, _, _) = curve
+                    .iter()
+                    .copied()
+                    .min_by(|a, b| {
+                        let da = (a.1 - x).powi(2) + ((a.2 - y) / Y_MAX).powi(2);
+                        let db = (b.1 - x).powi(2) + ((b.2 - y) / Y_MAX).powi(2);
+                        da.total_cmp(&db)
+                    })
+                    .unwrap();
+                order[row][col] = (t - FRAC_PI_2).rem_euclid(TAU) / TAU;
+            }
+        }
+        // The curve crosses the center twice; the fill starts there.
+        order[MARK.len() / 2][MARK[0].len() / 2] = 0.0;
+        order
+    })
 }
 
 #[cfg(test)]
@@ -185,43 +212,80 @@ mod tests {
     }
 
     #[test]
-    fn dimensions_are_stable() {
-        let lines = dither_logo(0, Some(0.5));
-        assert_eq!(lines.len(), LOGO.len());
-        let width = LOGO[0].len() + FIELD_PAD * 2;
-        for line in &lines {
-            assert_eq!(row_text(&line).chars().count(), width);
+    fn mark_rows_share_one_width() {
+        for row in MARK {
+            assert_eq!(row.len(), MARK[0].len());
+        }
+        assert_eq!(fill_order()[0].len(), MARK[0].len());
+        assert_eq!(fill_order().len(), MARK.len());
+    }
+
+    #[test]
+    fn mark_is_mirror_symmetric() {
+        for row in MARK {
+            assert_eq!(row, row.chars().rev().collect::<String>());
+        }
+        for i in 0..MARK.len() {
+            assert_eq!(MARK[i], MARK[MARK.len() - 1 - i]);
         }
     }
 
     #[test]
-    fn fully_resolved_is_clean_wordmark() {
-        // At 100% every ink cell is a solid block and the field is blank.
-        let lines = dither_logo(0, Some(1.0));
-        for (row, line) in lines.iter().enumerate() {
-            let text = row_text(line);
-            let inked = &LOGO[row].as_bytes();
-            for (col, ch) in text.chars().enumerate() {
-                let is_ink = col
-                    .checked_sub(FIELD_PAD)
-                    .and_then(|c| inked.get(c))
-                    .map(|b| *b == b'#')
-                    .unwrap_or(false);
-                if is_ink {
-                    assert_eq!(ch, '█');
-                } else {
-                    assert_eq!(ch, ' ');
-                }
-            }
+    fn complete_progress_lights_every_dot() {
+        let lines = loop_mark(0, Some(1.0));
+        for (line, pattern) in lines.iter().zip(MARK) {
+            let expected: String = pattern
+                .chars()
+                .map(|c| if c == '#' { '●' } else { ' ' })
+                .collect();
+            assert_eq!(row_text(line), expected);
+        }
+        assert_eq!(row_text(lines.last().unwrap()), WORDMARK);
+    }
+
+    #[test]
+    fn zero_progress_lights_nothing() {
+        let lines = loop_mark(7, Some(0.0));
+        for line in &lines[..MARK.len()] {
+            assert!(!row_text(line).contains('●'));
         }
     }
 
     #[test]
-    fn zero_progress_has_no_solid_blocks() {
-        // At 0% nothing has resolved yet — it's all static.
-        let lines = dither_logo(7, Some(0.0));
-        for line in &lines {
-            assert!(!row_text(line).contains('█'));
-        }
+    fn half_progress_lights_about_half_the_dots() {
+        let lines = loop_mark(0, Some(0.5));
+        let count = |c: char| -> usize {
+            lines[..MARK.len()]
+                .iter()
+                .map(|l| row_text(l).chars().filter(|&x| x == c).count())
+                .sum()
+        };
+        let (lit, unlit) = (count('●'), count('•'));
+        let total = lit + unlit;
+        assert!(lit * 10 >= total * 4 && lit * 10 <= total * 6, "{}/{}", lit, total);
+    }
+
+    #[test]
+    fn fill_starts_at_the_center_crossing() {
+        let order = fill_order();
+        let first = MARK
+            .iter()
+            .enumerate()
+            .flat_map(|(r, p)| p.bytes().enumerate().map(move |(c, b)| (r, c, b)))
+            .filter(|&(_, _, b)| b == b'#')
+            .min_by(|a, b| order[a.0][a.1].total_cmp(&order[b.0][b.1]))
+            .unwrap();
+        assert_eq!((first.0, first.1), (3, 20));
+    }
+
+    #[test]
+    fn comet_lights_a_partial_arc() {
+        let lines = loop_mark(10, None);
+        let lit: usize = lines[..MARK.len()]
+            .iter()
+            .map(|l| row_text(l).chars().filter(|&c| c == '●').count())
+            .sum();
+        let dots: usize = MARK.iter().map(|r| r.matches('#').count()).sum();
+        assert!(lit > 0 && lit < dots, "{}/{}", lit, dots);
     }
 }
