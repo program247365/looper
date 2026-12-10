@@ -1,10 +1,11 @@
-.PHONY: help build build-release build-macos run test test-all install clean \
+.PHONY: help build build-release build-macos bundle icns run test test-all install clean \
         release release-patch release-minor bump-formula wait-for-release-assets smoke-test \
         bench-all bench-startup bench-playback bench-pause bench-memory bench-cpu \
         bench-profile bench-watch bench-results bench-analyze bench-clean
 
 BINARY     := looper
 INSTALL_DIR := /usr/local/bin
+APP_DIR    := /usr/local/lib/looper
 FIXTURE    := tests/fixtures/sound.mp3
 TAP_REPO   := https://github.com/program247365/homebrew-tap.git
 TAP_DIR    := /tmp/homebrew-tap-update
@@ -29,6 +30,14 @@ build-release: ## Build optimized release binary
 build-macos: ## Build release binary for x86_64 macOS
 	cargo build --target=x86_64-apple-darwin --release
 
+# looper ships inside Looper.app: Raycast's Now Playing widget only shows media
+# from processes running inside an app bundle. See scripts/bundle-app.sh.
+bundle: build-release ## Wrap the release binary in target/release/Looper.app
+	bash scripts/bundle-app.sh target/release/$(BINARY) target/release $(VERSION)
+
+icns: ## Rebuild assets/macos/Looper.icns from the SVG sources (needs librsvg)
+	bash scripts/build-icns.sh
+
 run: ## Play the fixture audio file on loop (Ctrl+C to stop)
 	cargo run -- play --url $(FIXTURE)
 
@@ -38,16 +47,14 @@ test: ## Run non-interactive tests
 test-all: ## Run all tests including those requiring audio output
 	cargo test -- --ignored
 
-install: build-release ## Install release binary to $(INSTALL_DIR)
-	sudo install -m 755 target/release/$(BINARY) $(INSTALL_DIR)/$(BINARY)
-	@find target/release/build -name '*.dylib' | while read DYLIB_SRC; do \
-		DYLIB_NAME=$$(basename $$DYLIB_SRC); \
-		DYLIB_OLD=$$(otool -L $(INSTALL_DIR)/$(BINARY) | awk -v n="$$DYLIB_NAME" '$$0 ~ n {print $$1}'); \
-		if [ -n "$$DYLIB_OLD" ]; then \
-			sudo install -m 644 $$DYLIB_SRC /usr/local/lib/$$DYLIB_NAME; \
-			sudo install_name_tool -change $$DYLIB_OLD /usr/local/lib/$$DYLIB_NAME $(INSTALL_DIR)/$(BINARY); \
-		fi; \
-	done
+install: bundle ## Install Looper.app to $(APP_DIR) and a looper wrapper to $(INSTALL_DIR)
+	sudo mkdir -p $(APP_DIR)
+	sudo rm -rf $(APP_DIR)/Looper.app
+	sudo cp -R target/release/Looper.app $(APP_DIR)/
+	@# exec, not a symlink: the process must run from inside the bundle.
+	printf '#!/bin/sh\nexec "%s/Looper.app/Contents/MacOS/looper" "$$@"\n' "$(APP_DIR)" | \
+		sudo tee $(INSTALL_DIR)/$(BINARY) >/dev/null
+	sudo chmod 755 $(INSTALL_DIR)/$(BINARY)
 
 clean: ## Remove build artifacts
 	cargo clean
@@ -194,8 +201,8 @@ smoke-test: ## Verify the published formula installs the prebuilt binary cleanly
 	@echo "==> Refreshing tap..."
 	@brew update --quiet
 	@echo "==> Asserting formula uses prebuilt-binary install path..."
-	@brew cat program247365/tap/looper | grep -q 'bin.install "looper"' || \
-	  (echo "FAIL: formula is not on the prebuilt path"; exit 1)
+	@brew cat program247365/tap/looper | grep -q 'prefix.install "Looper.app"' || \
+	  (echo "FAIL: formula is not on the prebuilt Looper.app path"; exit 1)
 	@echo "==> Asserting tap formula version matches Cargo.toml..."
 	@TAP_VERSION=$$(brew cat program247365/tap/looper | awk -F'"' '/^  version /{print $$2; exit}'); \
 	  if [ "$$TAP_VERSION" != "$(VERSION)" ]; then \

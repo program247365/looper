@@ -35,11 +35,14 @@ jobs:
       - name: Build release binary
         run: cargo build --release --target aarch64-apple-darwin
 
-      - name: Package binary
+      - name: Package Looper.app
         run: |
           mkdir -p dist
-          tar -czf "dist/looper-aarch64-apple-darwin.tar.gz" \
-            -C "target/aarch64-apple-darwin/release" looper
+          bash scripts/bundle-app.sh \
+            target/aarch64-apple-darwin/release/looper dist "${GITHUB_REF_NAME#v}"
+          # LICENSE keeps two top-level entries: with only one directory,
+          # Homebrew would cd into Looper.app before the formula's install runs.
+          tar -czf "dist/looper-aarch64-apple-darwin.tar.gz" -C dist Looper.app -C "$PWD" LICENSE
 
       - name: Upload artifact to release
         uses: softprops/action-gh-release@v2

@@ -391,6 +391,18 @@ There are now two major UI modes:
   playback via `ytdlp::fetch_thumbnail`; local files (no embedded art) use a
   bundled fallback cover embedded from `assets/local-cover.png` via
   `include_bytes!` and materialized into the cache, so the widget is never blank.
+- **macOS releases ship as `Looper.app`**, not a bare binary
+  (`scripts/bundle-app.sh`; `make bundle`, `make install`, CI and the formula
+  all go through it). Raycast's Now Playing widget (via its bundled
+  MediaRemoteAdapter) only shows clients running from inside an app bundle. A
+  bare binary is reported under its ad-hoc signing id `looper-<hash>` and dropped,
+  and so is a binary re-signed with a real id, or a symlink into the bundle.
+  So `bin/looper` is an `exec` wrapper (`write_exec_script` in the formula),
+  never a symlink. LaunchServices registration is *not* needed. The
+  tarball carries `LICENSE` beside `Looper.app` so Homebrew doesn't `cd` into
+  the lone directory. Icon: `assets/macos/looper-icon.svg` (full) and
+  `looper-icon-small.svg` (16/32px slots, which is what Raycast's corner badge
+  renders), compiled to the committed `Looper.icns` by `make icns`.
 - `souvlaki` is wired with the `use_zbus` feature so Linux builds don't need `libdbus-1-dev`; macOS uses `MPRemoteCommandCenter` + `MPNowPlayingInfoCenter` directly. Windows is intentionally unwired (would need a hidden message-only HWND + a per-tick `pump_event_queue`).
 
 ## Tests

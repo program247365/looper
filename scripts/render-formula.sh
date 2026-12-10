@@ -34,12 +34,16 @@ class Looper < Formula
     depends_on "rust" => :build
   end
 
+  # looper runs from inside Looper.app so macOS Now Playing (and Raycast's Now
+  # Playing widget) see a real app. bin/looper must exec into the bundle — a
+  # symlink would leave the process outside it — hence write_exec_script.
   def install
     if build.head?
-      system "cargo", "install", *std_cargo_args
-    else
-      bin.install "looper"
+      system "cargo", "build", "--release", "--locked"
+      system "bash", "scripts/bundle-app.sh", "target/release/looper", buildpath, version.to_s
     end
+    prefix.install "Looper.app"
+    bin.write_exec_script prefix/"Looper.app/Contents/MacOS/looper"
   end
 
   test do
