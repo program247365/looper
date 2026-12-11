@@ -551,3 +551,17 @@
   tarball is attached before `bump-formula` hashes it.
 - Tested: completed v0.17.0 run passes in ~2s; a nonexistent tag fails after 2 min.
 - Not yet exercised on a live (queued/in-progress) run — next release will.
+
+## 2026-12-11: Visualizer colors sampled from album art, with crossfade
+- New `src/palette.rs`: CarPlay-style palette from the cover (hue bins,
+  chroma² weighting, ≥40° hue spacing, HSL-blended stops, lightness lifted for
+  a dark terminal). Replaces the fixed pink→cyan stops in `scatter_color` and
+  the vortex ring; grayscale covers keep the default.
+- Crossfade: `AppState.palette_from/to/fade_start`, 1.2s smoothstep; the last
+  shown palette carries across tracks via a `SHOWN_PALETTE` static (avoided
+  threading a new param through every play_* signature).
+- Tuned against 8 real cached covers (preview sheet of cover vs gradient):
+  HSL-saturation weighting let dark navy backgrounds win and RGB blending went
+  muddy — chroma weighting and HSL blending fixed both.
+- Revisit: not yet eyeballed live in a terminal; header/progress-bar accent
+  tinting deliberately left out for now.

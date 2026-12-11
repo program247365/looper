@@ -26,6 +26,7 @@ use ratatui_image::picker::Picker;
 use crate::audio::AudioPlayer;
 use crate::download::{DownloadEvent, LoadingPhase};
 use crate::media_controls::MediaSessionHandle;
+use crate::palette::Palette;
 use crate::cache;
 use crate::playback_input::PlaybackInput;
 use crate::plugin::{self, hypem, ytdlp, TrackInfo};
@@ -1861,7 +1862,11 @@ fn loop_playlist(
     }
 }
 
-/// Open and decode a thumbnail image into a ratatui-image stateful protocol,
+fn load_cover(path: Option<&Path>) -> Option<image::DynamicImage> {
+    image::ImageReader::open(path?).ok()?.decode().ok()
+}
+
+/// Turn a decoded cover (see `load_cover`) into a ratatui-image stateful protocol,
 /// plus the terminal-column width it will occupy at [`HEADER_ART_ROWS`] tall.
 /// Returns None if any step fails — the renderer treats that as "no image."
 ///
@@ -1871,11 +1876,10 @@ fn loop_playlist(
 /// flush against the cover regardless of square vs. 16:9 art.
 fn decode_thumbnail(
     picker: Option<&Picker>,
-    path: Option<&Path>,
+    dyn_img: Option<image::DynamicImage>,
 ) -> Option<(ratatui_image::protocol::StatefulProtocol, u16)> {
     let picker = picker?;
-    let path = path?;
-    let dyn_img = image::ImageReader::open(path).ok()?.decode().ok()?;
+    let dyn_img = dyn_img?;
     let aspect = if dyn_img.height() > 0 {
         dyn_img.width() as f32 / dyn_img.height() as f32
     } else {
@@ -1887,6 +1891,10 @@ fn decode_thumbnail(
         .clamp(1.0, 40.0) as u16;
     Some((picker.new_resize_protocol(dyn_img), cols))
 }
+
+/// The visualizer palette on screen when the last track ended, so the next
+/// track's colors fade in from it instead of snapping from the default.
+static SHOWN_PALETTE: Mutex<Option<Palette>> = Mutex::new(None);
 
 fn play_single_track(
     terminal: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<std::io::Stdout>>,
@@ -1988,11 +1996,16 @@ fn play_single_track(
         track.thumbnail_path = fallback_cover();
     }
 
-    let (thumbnail, thumbnail_cols) =
-        match decode_thumbnail(picker, track.thumbnail_path.as_deref()) {
-            Some((protocol, cols)) => (Some(protocol), cols),
-            None => (None, 0),
-        };
+    let cover = load_cover(track.thumbnail_path.as_deref());
+    let palette = cover
+        .as_ref()
+        .and_then(Palette::from_image)
+        .unwrap_or_default();
+    let shown_palette = SHOWN_PALETTE.lock().unwrap().unwrap_or(palette);
+    let (thumbnail, thumbnail_cols) = match decode_thumbnail(picker, cover) {
+        Some((protocol, cols)) => (Some(protocol), cols),
+        None => (None, 0),
+    };
 
     let mut state = AppState {
         filename: track.title.clone(),
@@ -2029,6 +2042,9 @@ fn play_single_track(
         solo_loop,
         loop_anim_start: None,
         volume,
+        palette_from: shown_palette,
+        palette_to: palette,
+        palette_fade_start: Instant::now(),
     };
 
     if let Some(media) = &ctx.media {
@@ -2045,6 +2061,7 @@ fn play_single_track(
         title_state,
         ctx,
     )?;
+    *SHOWN_PALETTE.lock().unwrap() = Some(state.palette());
     let seconds = played_seconds(&state);
     if records_track_row {
         if let Err(err) = persist_played_time(&storage, &record.track_key, seconds) {
@@ -2489,6 +2506,9 @@ mod tests {
             solo_loop: false,
             loop_anim_start: None,
             volume: 1.0,
+            palette_from: Palette::default(),
+            palette_to: Palette::default(),
+            palette_fade_start: Instant::now(),
         }
     }
 

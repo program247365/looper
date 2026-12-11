@@ -8,6 +8,7 @@ mod download;
 #[cfg(target_os = "macos")]
 mod macos_runloop;
 mod media_controls;
+mod palette;
 mod play_loop;
 mod playback_input;
 mod plugin;

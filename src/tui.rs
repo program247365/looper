@@ -23,6 +23,7 @@ use crate::download::{CacheStatus, DownloadProgress};
 use std::collections::HashSet;
 
 use crate::cache::{CacheIndex, CacheState};
+use crate::palette::Palette;
 use crate::storage::{HistoryRow, HistorySortField, RecordKind, SyncWarning};
 
 pub const N_BANDS: usize = 32;
@@ -83,7 +84,15 @@ pub struct AppState {
     /// footer. Software gain below the OS mixer, so it trims finer than the
     /// coarse hardware steps USB audio devices expose.
     pub volume: f32,
+    /// Visualizer colors crossfade from `palette_from` to `palette_to` over
+    /// [`PALETTE_FADE`] after `palette_fade_start`, so a track change eases
+    /// into the new cover's colors instead of jumping.
+    pub palette_from: Palette,
+    pub palette_to: Palette,
+    pub palette_fade_start: Instant,
 }
+
+pub const PALETTE_FADE: Duration = Duration::from_millis(1200);
 
 /// Clickable region of the rendered progress bar. The track spans columns
 /// `[track_x, track_x + track_width)` across rows `[top, bottom]` (inclusive).
@@ -308,6 +317,17 @@ impl AppState {
         } else {
             self.loop_start.elapsed()
         }
+    }
+
+    /// The visualizer palette for this frame, partway through any crossfade.
+    pub fn palette(&self) -> Palette {
+        let t = self.palette_fade_start.elapsed().as_secs_f32() / PALETTE_FADE.as_secs_f32();
+        if t >= 1.0 {
+            return self.palette_to;
+        }
+        // Smoothstep: eases in and out rather than a linear ramp.
+        let eased = t * t * (3.0 - 2.0 * t);
+        self.palette_from.mix(&self.palette_to, eased)
     }
 }
 
@@ -1259,13 +1279,14 @@ fn draw_scatter(
     let field_damp = vortex
         .map(|t| 1.0 - vortex_strength(t) * 0.85)
         .unwrap_or(1.0);
+    let palette = state.palette();
 
     let rows: Vec<Line> = (0..h)
         .map(|row| {
             let spans: Vec<Span> = (0..w)
                 .map(|col| {
                     if let Some(t) = vortex {
-                        if let Some(span) = vortex_cell(row, col, w, h, t) {
+                        if let Some(span) = vortex_cell(row, col, w, h, t, &palette) {
                             return span;
                         }
                     }
@@ -1291,7 +1312,7 @@ fn draw_scatter(
                     };
 
                     if show {
-                        Span::styled("·", Style::default().fg(scatter_color(band_idx, n)))
+                        Span::styled("·", Style::default().fg(scatter_color(&palette, band_idx, n)))
                     } else {
                         Span::raw(" ")
                     }
@@ -1315,7 +1336,14 @@ fn vortex_strength(t: f32) -> f32 {
 /// Cell overlay for the loop-arm animation: the scatter field collapses into
 /// a spinning ring of the visualizer's own colors with an ∞ at the center,
 /// then releases back to the music.
-fn vortex_cell(row: usize, col: usize, w: usize, h: usize, t: f32) -> Option<Span<'static>> {
+fn vortex_cell(
+    row: usize,
+    col: usize,
+    w: usize,
+    h: usize,
+    t: f32,
+    palette: &Palette,
+) -> Option<Span<'static>> {
     let s = vortex_strength(t);
     let cx = w as f32 / 2.0;
     let cy = h as f32 / 2.0;
@@ -1342,7 +1370,7 @@ fn vortex_cell(row: usize, col: usize, w: usize, h: usize, t: f32) -> Option<Spa
         let idx = (spin * 15.0) as usize;
         return Some(Span::styled(
             "·",
-            Style::default().fg(scatter_color(idx, 16)),
+            Style::default().fg(scatter_color(palette, idx, 16)),
         ));
     }
     None
@@ -1361,24 +1389,9 @@ fn cell_noise(row: usize, col: usize, t: usize) -> f32 {
     (h & 0xFFFF) as f32 / 65535.0
 }
 
-/// Smooth warm-to-cool gradient by frequency: pink (bass) → amber → yellow → lime → cyan (treble)
-fn scatter_color(band_idx: usize, total: usize) -> Color {
-    let t = band_idx as f32 / (total - 1).max(1) as f32;
-    let stops: [(f32, f32, f32); 5] = [
-        (255.0, 80.0, 130.0), // pink  (bass)
-        (255.0, 150.0, 50.0), // amber
-        (220.0, 210.0, 60.0), // yellow
-        (120.0, 220.0, 80.0), // lime
-        (80.0, 200.0, 210.0), // cyan  (treble)
-    ];
-    let scaled = t * (stops.len() - 1) as f32;
-    let lo = scaled.floor() as usize;
-    let hi = (lo + 1).min(stops.len() - 1);
-    let frac = scaled - lo as f32;
-    let r = (stops[lo].0 + frac * (stops[hi].0 - stops[lo].0)).round() as u8;
-    let g = (stops[lo].1 + frac * (stops[hi].1 - stops[lo].1)).round() as u8;
-    let b = (stops[lo].2 + frac * (stops[hi].2 - stops[lo].2)).round() as u8;
-    Color::Rgb(r, g, b)
+/// Band color along the palette's bass → treble gradient.
+fn scatter_color(palette: &Palette, band_idx: usize, total: usize) -> Color {
+    palette.color_at(band_idx as f32 / (total - 1).max(1) as f32)
 }
 
 fn paused_wave_cell(
@@ -2185,6 +2198,9 @@ mod tests {
             solo_loop: false,
             loop_anim_start: None,
             volume: 1.0,
+            palette_from: Palette::default(),
+            palette_to: Palette::default(),
+            palette_fade_start: Instant::now(),
         }
     }
 

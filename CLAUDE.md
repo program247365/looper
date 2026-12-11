@@ -103,6 +103,8 @@ Tap repo: https://github.com/program247365/homebrew-tap
 - `src/media_controls.rs` — cross-platform façade over `souvlaki::MediaControls`. `MediaSession::start()` returns a `(MediaSession, Receiver<KeyCommand>)`; the souvlaki callback translates `MediaControlEvent` into `KeyCommand` and forwards via the channel. `MediaSessionHandle` (cheap-cloneable, `Arc<Mutex<MediaControls>>`) exposes `set_metadata` and `set_playback` for the TUI thread to update Now Playing.
 - `src/macos_runloop.rs` — macOS-only. Spawns the TUI body on a `looper-tui` worker thread and runs `NSApp.run()` on the main thread. The worker calls `std::process::exit` on completion to terminate the run loop. Activation policy is `Accessory` so looper does not appear in the Dock.
 - `src/tui.rs` — playback TUI and loading TUI rendering
+- `src/palette.rs` — visualizer color schemes sampled from album art (see
+  "Album-art palette" below)
 - `src/download.rs` — loading/progress state models and helpers for formatting bytes/speed/ETA
 - `src/cache.rs` — the downloaded-audio cache: a directory scan for what is on
   disk, a sidecar `index.json` (`source_url → {id, title, service}`) written
@@ -403,6 +405,18 @@ There are now two major UI modes:
   the lone directory. Icon: `assets/macos/looper-icon.svg` (full) and
   `looper-icon-small.svg` (16/32px slots, which is what Raycast's corner badge
   renders), compiled to the committed `Looper.icns` by `make icns`.
+- **Album-art palette.** The scatter visualizer (and the `l` vortex ring)
+  colors its bass→treble gradient from the cover, CarPlay-style:
+  `Palette::from_image` bins a 48px thumbnail by hue, weighting by *chroma*
+  squared (not HSL saturation, which rates near-black navy as vivid), keeps
+  hues ≥40° apart, rotates the hue order to start after the widest gap so the
+  sweep never doubles back, blends stops in HSL (RGB blends go muddy), and
+  lifts lightness to 0.55–0.72 so dark art stays visible on a dark terminal.
+  Covers with <2% colored pixels keep the default gradient. The cover is
+  decoded once (`load_cover`) and shared with the header art. Track changes
+  crossfade over `PALETTE_FADE` (1.2s, smoothstep) from the palette last on
+  screen, carried across `AppState`s in the `SHOWN_PALETTE` static in
+  `play_loop.rs`. The paused-state ocean scene keeps its own fixed colors.
 - `souvlaki` is wired with the `use_zbus` feature so Linux builds don't need `libdbus-1-dev`; macOS uses `MPRemoteCommandCenter` + `MPNowPlayingInfoCenter` directly. Windows is intentionally unwired (would need a hidden message-only HWND + a per-tick `pump_event_queue`).
 
 ## Tests
