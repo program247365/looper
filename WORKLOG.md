@@ -565,3 +565,9 @@
   muddy — chroma weighting and HSL blending fixed both.
 - Revisit: not yet eyeballed live in a terminal; header/progress-bar accent
   tinting deliberately left out for now.
+
+## 2026-12-11: Released v0.18.0 (album-art visualizer palette)
+- Version bumped by hand (cargo-edit still not installed, so `release-minor`
+  can't run). `make release` ran clean end to end: the `gh run watch` wait
+  covered the CI queue this time, which answers the open question from the
+  last entry. The tap formula was updated and `brew upgrade looper` installed 0.18.0.
