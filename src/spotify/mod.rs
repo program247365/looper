@@ -22,7 +22,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use color_eyre::eyre::{eyre, Result, WrapErr};
-use stream_download::http::reqwest::Client as HttpClient;
+use stream_download::http::reqwest::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE};
+use stream_download::http::reqwest::{Client as HttpClient, Method};
 
 use librespot_core::authentication::Credentials;
 use librespot_core::cache::Cache;
@@ -87,7 +88,76 @@ pub fn radio_target(track_uri: &str) -> Option<String> {
     Some(format!("{RADIO_PREFIX}{id}"))
 }
 
+/// Add a track to the user's Liked Songs. Blocks on the network.
+///
+/// INTERNAL ENDPOINT, COULD BREAK: `/collection/v2/write` is the private API
+/// Spotify's own clients sync their library with. It is undocumented, and
+/// Spotify can change or block it without notice.
+///
+/// Where it comes from: the message schema is `collection2v2.proto` in the
+/// `librespot-protocol` crate, extracted from the Spotify 1.2.52.442 Windows
+/// client. librespot itself never calls the endpoint; the path, content type,
+/// and `collection` set name were confirmed by testing against a live account
+/// (2026-12-16). The public Web API isn't an option here because it rejects
+/// librespot-session tokens. If likes start failing, look here first.
+pub fn like_track(track_uri: &str) -> Result<()> {
+    const PROTO_TYPE: HeaderValue =
+        HeaderValue::from_static("application/vnd.collection-v2.spotify.proto");
+    let ctx = ctx()?;
+    let session = session()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let body = like_request(&session.username(), track_uri, now);
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, PROTO_TYPE);
+    headers.insert(ACCEPT, PROTO_TYPE);
+    ctx.runtime
+        .block_on(session.spclient().request(
+            &Method::POST,
+            "/collection/v2/write",
+            Some(headers),
+            Some(&body),
+        ))
+        .map_err(|e| eyre!("failed to like the song on Spotify: {e}"))?;
+    Ok(())
+}
+
+/// Protobuf-encode a collection `WriteRequest` adding one track.
+fn like_request(username: &str, track_uri: &str, now: Duration) -> Vec<u8> {
+    let mut item = Vec::new();
+    put_bytes(&mut item, 1, track_uri.as_bytes()); // uri
+    item.push(2 << 3); // added_at
+    put_varint(&mut item, now.as_secs());
+
+    let mut request = Vec::new();
+    put_bytes(&mut request, 1, username.as_bytes());
+    put_bytes(&mut request, 2, b"collection"); // set
+    put_bytes(&mut request, 3, &item); // items
+    let update_id = format!("{:016x}", now.as_nanos() as u64);
+    put_bytes(&mut request, 4, update_id.as_bytes()); // client_update_id
+    request
+}
+
+fn put_varint(out: &mut Vec<u8>, mut value: u64) {
+    while value >= 0x80 {
+        out.push(value as u8 | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
+fn put_bytes(out: &mut Vec<u8>, field: u8, bytes: &[u8]) {
+    out.push(field << 3 | 2);
+    put_varint(out, bytes.len() as u64);
+    out.extend_from_slice(bytes);
+}
+
 /// Ask Spotify for the playlist it generates as a track's radio.
+///
+/// INTERNAL ENDPOINT, COULD BREAK: librespot's `get_radio_for_track` calls the
+/// undocumented `/inspiredby-mix/v2/seed_to_playlist`, and Spotify can change
+/// it without notice.
 async fn radio_playlist(session: &Session, track_id: &str) -> Result<SpotifyUri> {
     let seed = SpotifyUri::from_uri(&format!("spotify:track:{track_id}"))
         .map_err(|e| eyre!("invalid Spotify radio seed: {e}"))?;
@@ -610,6 +680,21 @@ mod tests {
     fn auth_error_carries_its_message() {
         let report = color_eyre::eyre::Report::new(SpotifyAuthError("not logged in".into()));
         assert_eq!(auth_error(&report).as_deref(), Some("not logged in"));
+    }
+
+    #[test]
+    fn like_request_encodes_the_collection_write() {
+        let body = like_request("kev", "spotify:track:x", Duration::from_secs(300));
+        let mut expected = vec![0x0a, 3];
+        expected.extend(b"kev");
+        expected.extend([0x12, 10]);
+        expected.extend(b"collection");
+        expected.extend([0x1a, 20, 0x0a, 15]);
+        expected.extend(b"spotify:track:x");
+        expected.extend([0x10, 0xac, 0x02]); // 300 as a varint
+        expected.extend([0x22, 16]);
+        assert_eq!(&body[..expected.len()], &expected[..]);
+        assert_eq!(body.len(), expected.len() + 16);
     }
 
     #[test]

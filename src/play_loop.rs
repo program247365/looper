@@ -41,7 +41,7 @@ use crate::tui::{
     draw_spotify_login_wait, draw_startup, first_item, flatten_discography, flatten_results,
     last_item, next_item, prev_item, restore_terminal, setup_terminal, AppState, HistoryPanelState,
     ProgressTrack, SearchEntry, SearchFocus, SearchPanelState, SearchStatus,
-    SpotifyLoginScreenState, StartupProgressState, StartupScreenState, HEADER_ART_ROWS, N_BANDS,
+    SpotifyLike, SpotifyLoginScreenState, StartupProgressState, StartupScreenState, HEADER_ART_ROWS, N_BANDS,
 };
 
 const SEEK_STEP: Duration = Duration::from_secs(5);
@@ -919,6 +919,16 @@ fn run_loop(
             }
         }
 
+        if let SpotifyLike::Saving(result) = &state.spotify_like {
+            match result.try_recv() {
+                Ok(true) => state.spotify_like = SpotifyLike::Saved,
+                Ok(false) | Err(mpsc::TryRecvError::Disconnected) => {
+                    state.spotify_like = SpotifyLike::Failed
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
         // A submitted search: draw the "searching…" frame, then block on the
         // Web API call (~300ms; audio is unaffected — rodio owns its thread).
         if state
@@ -981,6 +991,26 @@ const VOLUME_STEP: f32 = 1.258_925; // 10^(2/20)
 /// forgotten low volume looks like "very quiet" rather than "broken".
 const MIN_VOLUME: f32 = 0.01;
 const MAX_VOLUME: f32 = 1.0;
+
+/// How quickly a second `s` must follow the first to mean "like on Spotify".
+const DOUBLE_PRESS: Duration = Duration::from_millis(400);
+
+fn is_double_press(last: Option<Instant>, now: Instant) -> bool {
+    last.is_some_and(|last| now.duration_since(last) <= DOUBLE_PRESS)
+}
+
+/// Save the track to Liked Songs off-thread so a slow network (or a session
+/// reconnect) can't freeze the TUI. `run_loop` polls for the result.
+fn like_on_spotify(state: &mut AppState, track_uri: String) {
+    if matches!(state.spotify_like, SpotifyLike::Saving(_)) {
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(crate::spotify::like_track(&track_uri).is_ok());
+    });
+    state.spotify_like = SpotifyLike::Saving(rx);
+}
 
 fn volume_up(volume: f32) -> f32 {
     (volume * VOLUME_STEP).clamp(MIN_VOLUME, MAX_VOLUME)
@@ -1048,6 +1078,22 @@ fn dispatch_command(
             Ok(None)
         }
         KeyCommand::ToggleFavorite => {
+            let spotify_uri = track
+                .source_url
+                .clone()
+                .filter(|uri| uri.starts_with("spotify:track:"));
+            let now = Instant::now();
+            let double = is_double_press(state.last_favorite_press, now);
+            state.last_favorite_press = if double { None } else { Some(now) };
+            if let (true, Some(uri)) = (double, spotify_uri) {
+                like_on_spotify(state, uri);
+                *needs_render = true;
+                // The first press already flipped the local star. Leave it on;
+                // only fall through if that press turned an existing one off.
+                if state.is_favorite {
+                    return Ok(None);
+                }
+            }
             if let Ok(record) = track_record(track) {
                 let favorite = {
                     let storage = storage.lock().unwrap();
@@ -2053,6 +2099,8 @@ fn play_single_track(
         progress_track: None,
         scrub_preview: None,
         loop_armed: false,
+        last_favorite_press: None,
+        spotify_like: SpotifyLike::Idle,
         solo_loop,
         loop_anim_start: None,
         volume,
@@ -2517,6 +2565,8 @@ mod tests {
             progress_track: None,
             scrub_preview: None,
             loop_armed: false,
+            last_favorite_press: None,
+            spotify_like: SpotifyLike::Idle,
             solo_loop: false,
             loop_anim_start: None,
             volume: 1.0,
@@ -2542,6 +2592,14 @@ mod tests {
             ),
             KeyCommand::ToggleLoopCurrent,
         );
+    }
+
+    #[test]
+    fn second_s_only_counts_when_quick() {
+        let first = Instant::now();
+        assert!(!is_double_press(None, first));
+        assert!(is_double_press(Some(first), first + Duration::from_millis(200)));
+        assert!(!is_double_press(Some(first), first + Duration::from_millis(900)));
     }
 
     #[test]

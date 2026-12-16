@@ -321,6 +321,14 @@ There are now two major UI modes:
   the loop scope: `∞ loops playlist`, `⟲ will loop this song` (armed, amber),
   `∞ looping track · [n] resume playlist` (solo), or `∞ looping track` (plain
   single track).
+- `ss` (second `s` within 400 ms, detected in `dispatch_command`) on a Spotify
+  track adds it to Liked Songs and leaves the local star on; a single `s` still
+  toggles only the local star, immediately. Add-only: it never unlikes, and the
+  footer's "Liked" state covers the current play, not the account.
+  `spotify::like_track` posts a hand-encoded protobuf on a background thread;
+  `run_loop` polls the `SpotifyLike::Saving` receiver. **Internal endpoint,
+  could break**: `/collection/v2/write` is Spotify's private client API (schema
+  from librespot-protocol's `collection2v2.proto`; see the comment there).
 - `a` / `r` on a Spotify track (footer hints shown only for Spotify) play the
   track's album or its song radio immediately, replacing the current playlist
   via `LoopAction::ReplayTarget`. Album uses `TrackInfo.album_uri`. Radio uses

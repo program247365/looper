@@ -30,6 +30,9 @@ pub const N_BANDS: usize = 32;
 const PROGRESS_KNOB: char = '•';
 
 pub struct AppState {
+    /// When `s` was last pressed, to recognize `ss` (like on Spotify).
+    pub last_favorite_press: Option<Instant>,
+    pub spotify_like: SpotifyLike,
     pub filename: String,
     pub service: Option<String>,
     pub is_favorite: bool,
@@ -90,6 +93,26 @@ pub struct AppState {
     pub palette_from: Palette,
     pub palette_to: Palette,
     pub palette_fade_start: Instant,
+}
+
+/// Progress of an `ss` like for the current track. `Idle` means "not liked from
+/// here", not "not in Liked Songs": we never ask Spotify.
+pub enum SpotifyLike {
+    Idle,
+    Saving(std::sync::mpsc::Receiver<bool>),
+    Saved,
+    Failed,
+}
+
+impl SpotifyLike {
+    fn label(&self) -> &'static str {
+        match self {
+            SpotifyLike::Idle => "Like on Spotify",
+            SpotifyLike::Saving(_) => "Liking…",
+            SpotifyLike::Saved => "Liked on Spotify",
+            SpotifyLike::Failed => "Like failed",
+        }
+    }
 }
 
 pub const PALETTE_FADE: Duration = Duration::from_millis(1200);
@@ -1576,6 +1599,9 @@ fn footer_lines(state: &AppState, width: u16) -> Vec<Line<'static>> {
         ("[f]", "Fullscreen".to_string()),
         ("[s]", "Favorite".to_string()),
     ];
+    if spotify {
+        song.push(("[ss]", state.spotify_like.label().to_string()));
+    }
     // `l` only means something on a playlist track that isn't already the loop.
     if state.is_playlist && !state.solo_loop {
         song.push(("[l]", "Loop".to_string()));
@@ -1720,6 +1746,12 @@ fn draw_micro_status(frame: &mut ratatui::Frame, area: ratatui::layout::Rect, st
         spans.push(Span::styled(
             cache_info,
             Style::default().fg(Color::Rgb(255, 180, 80)),
+        ));
+    }
+    if !matches!(state.spotify_like, SpotifyLike::Idle) {
+        spans.push(Span::styled(
+            format!("  {}", state.spotify_like.label()),
+            Style::default().fg(Color::Rgb(120, 220, 80)),
         ));
     }
     spans.push(Span::styled(
@@ -2232,6 +2264,8 @@ mod tests {
             progress_track: None,
             scrub_preview: None,
             loop_armed: false,
+            last_favorite_press: None,
+            spotify_like: SpotifyLike::Idle,
             solo_loop: false,
             loop_anim_start: None,
             volume: 1.0,
@@ -2258,21 +2292,24 @@ mod tests {
         let wide = footer_lines(&state, 200);
         assert_eq!(wide.len(), 1);
         let wide = wide[0].to_string();
-        assert!(wide.contains("[l] Loop   [a] Album   [r] Radio   [-/+] Vol 100%"));
+        assert!(wide.contains("[s] Favorite   [ss] Like on Spotify   [l] Loop   [a] Album"));
 
         state.service = Some("YouTube".into());
         let other = footer_lines(&state, 200)[0].to_string();
-        assert!(!other.contains("Album") && !other.contains("Radio"));
+        assert!(!other.contains("[ss]") && !other.contains("Album") && !other.contains("Radio"));
     }
 
     #[test]
     fn footer_wraps_instead_of_clipping_at_80_columns() {
         let mut state = playback_state();
         state.is_playlist = true;
-        let rows = footer_lines(&state, 78);
-        assert_eq!(rows.len(), 2);
-        assert!(rows.iter().all(|row| row.width() <= 78));
-        assert!(rows[1].to_string().contains("[-/+] Vol 100%"));
+        for like in [SpotifyLike::Idle, SpotifyLike::Failed] {
+            state.spotify_like = like;
+            let rows = footer_lines(&state, 78);
+            assert_eq!(rows.len(), 2);
+            assert!(rows.iter().all(|row| row.width() <= 78));
+            assert!(rows[1].to_string().contains("[-/+] Vol 100%"));
+        }
     }
 
     #[test]

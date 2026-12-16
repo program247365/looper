@@ -82,6 +82,7 @@ looper play --url "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy"
 | `r` | Play the current Spotify song's radio (replaces the current playlist) |
 | `f` | Toggle fullscreen visualizer |
 | `s` | Toggle favorite for the current track (in looper's own history) |
+| `ss` | Spotify: press `s` twice quickly to add the song to your Liked Songs (also favorites it in looper). Uses an internal Spotify endpoint, so it could stop working |
 | `p` / `Esc` | Toggle the played-songs panel |
 | `/` | Open Spotify search |
 | `q` / `Ctrl-C` | Quit |

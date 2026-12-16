@@ -585,3 +585,11 @@
 - Decided: no "back" to the interrupted playlist. Revisit if losing the place
   in a long mix gets annoying.
 - `cargo fmt` reformats unrelated files in this repo; don't run it wholesale.
+
+## 2026-12-16: `ss` likes the song on Spotify (reinstated after v0.19.0)
+- Dropped before v0.19.0 for using an internal endpoint, then kept on purpose:
+  it works, and the code comment says where it came from and that it could break.
+- Verified against the real account: liked a song that wasn't in the library,
+  saw it appear, removed it again (item count back to the original).
+- Add-only; no unlike, and the footer doesn't know about pre-existing likes.
+- Revisit: if likes start failing, check `/collection/v2/write` first.
