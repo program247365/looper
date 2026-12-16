@@ -814,6 +814,7 @@ mod tests {
             collection: Some("Destiny Original Soundtrack".into()),
             artist: None,
             album: None,
+            album_uri: None,
         }];
 
         let record = collection_record("https://open.spotify.com/album/abc", &tracks);

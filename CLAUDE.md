@@ -321,6 +321,13 @@ There are now two major UI modes:
   the loop scope: `∞ loops playlist`, `⟲ will loop this song` (armed, amber),
   `∞ looping track · [n] resume playlist` (solo), or `∞ looping track` (plain
   single track).
+- `a` / `r` on a Spotify track (footer hints shown only for Spotify) play the
+  track's album or its song radio immediately, replacing the current playlist
+  via `LoopAction::ReplayTarget`. Album uses `TrackInfo.album_uri`. Radio uses
+  looper's own `spotify:radio:<track id>` target, which `spotify::resolve` turns
+  into Spotify's generated playlist via librespot's `get_radio_for_track`
+  (unofficial `inspiredby-mix` endpoint). History stores the radio target, so a
+  replay asks for a fresh radio. There is no "back" to the previous playlist.
 - a playlist launch writes a collection history row (`collection_record`, called
   in `play_tracks`) with `play_count` = launches (not loop passes); played
   seconds accrue **only to the collection row** (`collection_key` threaded

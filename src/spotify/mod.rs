@@ -76,12 +76,50 @@ pub fn login() -> Result<()> {
     }
 }
 
+/// Prefix of looper's own "song radio" target. Spotify has no URI for this; we
+/// keep the seed track in the target (rather than the generated playlist) so a
+/// radio flows through the normal replay rail and stays replayable from history.
+const RADIO_PREFIX: &str = "spotify:radio:";
+
+/// The [`resolve`] target that plays the radio seeded by `track_uri`.
+pub fn radio_target(track_uri: &str) -> Option<String> {
+    let id = track_uri.strip_prefix("spotify:track:")?;
+    Some(format!("{RADIO_PREFIX}{id}"))
+}
+
+/// Ask Spotify for the playlist it generates as a track's radio.
+async fn radio_playlist(session: &Session, track_id: &str) -> Result<SpotifyUri> {
+    let seed = SpotifyUri::from_uri(&format!("spotify:track:{track_id}"))
+        .map_err(|e| eyre!("invalid Spotify radio seed: {e}"))?;
+    let body = session
+        .spclient()
+        .get_radio_for_track(&seed)
+        .await
+        .map_err(|e| eyre!("failed to fetch Spotify radio: {e}"))?;
+    parse_radio_response(&body)
+}
+
+fn parse_radio_response(body: &[u8]) -> Result<SpotifyUri> {
+    let json: serde_json::Value =
+        serde_json::from_slice(body).wrap_err("unexpected Spotify radio response")?;
+    let uri = json["mediaItems"][0]["uri"]
+        .as_str()
+        .ok_or_else(|| eyre!("Spotify has no radio for this song"))?;
+    parse_uri(uri)
+}
+
 /// Resolve a Spotify URL/URI to playable tracks: a single track, or every
-/// track of a playlist or album.
+/// track of a playlist, album, or song radio (see [`radio_target`]).
 pub fn resolve(url: &str) -> Result<Vec<TrackInfo>> {
-    let uri = parse_uri(url)?;
     let ctx = ctx()?;
-    let session = session()?;
+    let (uri, session) = match url.trim().strip_prefix(RADIO_PREFIX) {
+        Some(track_id) => {
+            let session = session()?;
+            let uri = ctx.runtime.block_on(radio_playlist(&session, track_id))?;
+            (uri, session)
+        }
+        None => (parse_uri(url)?, session()?),
+    };
     match &uri {
         SpotifyUri::Track { .. } => {
             let info = ctx.runtime.block_on(async {
@@ -148,6 +186,7 @@ fn track_info(
         )
     };
     let album = Some(track.album.name.clone()).filter(|name| !name.is_empty());
+    let album_uri = track.album.id.to_uri().ok();
     TrackInfo {
         title: track.name,
         duration_secs: Some((track.duration.max(0) as f64) / 1000.0),
@@ -160,6 +199,7 @@ fn track_info(
         collection,
         artist,
         album,
+        album_uri,
     }
 }
 
@@ -570,6 +610,39 @@ mod tests {
     fn auth_error_carries_its_message() {
         let report = color_eyre::eyre::Report::new(SpotifyAuthError("not logged in".into()));
         assert_eq!(auth_error(&report).as_deref(), Some("not logged in"));
+    }
+
+    #[test]
+    fn radio_target_keeps_the_seed_track() {
+        let target = radio_target("spotify:track:4uLU6hMCjMI75M1A2tKUQC").unwrap();
+        assert_eq!(target, "spotify:radio:4uLU6hMCjMI75M1A2tKUQC");
+        assert!(is_spotify_url(&target));
+        assert_eq!(radio_target("https://soundcloud.com/a/b"), None);
+    }
+
+    #[test]
+    fn radio_response_yields_its_playlist() {
+        let body = br#"{"total":1,"mediaItems":[{"uri":"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"}]}"#;
+        assert!(matches!(
+            parse_radio_response(body).unwrap(),
+            SpotifyUri::Playlist { .. }
+        ));
+        let empty = parse_radio_response(br#"{"total":0,"mediaItems":[]}"#).unwrap_err();
+        assert!(empty.to_string().contains("no radio"));
+    }
+
+    /// Needs network and a cached `looper spotify login`.
+    #[test]
+    #[ignore]
+    fn live_radio_and_album_resolve() {
+        let seed = "spotify:track:4uLU6hMCjMI75M1A2tKUQC";
+        let radio = resolve(&radio_target(seed).unwrap()).unwrap();
+        assert!(radio.len() > 1);
+        println!("radio: {:?} ({} tracks)", radio[0].collection, radio.len());
+        let track = resolve(seed).unwrap().remove(0);
+        let album = resolve(track.album_uri.as_deref().unwrap()).unwrap();
+        println!("album: {:?} ({} tracks)", album[0].collection, album.len());
+        assert_eq!(album[0].collection, track.album);
     }
 
     #[test]

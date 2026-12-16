@@ -98,6 +98,7 @@ pub fn cached_track_from_entry(entry: MetadataEntry, cache_dir: &Path, service: 
         collection: entry.collection,
         artist: entry.artist,
         album: entry.album,
+        album_uri: None,
     }
 }
 
@@ -115,6 +116,7 @@ pub fn streaming_track_from_entry(entry: MetadataEntry, service: &str) -> Result
         collection: entry.collection,
         artist: entry.artist,
         album: entry.album,
+        album_uri: None,
     })
 }
 
@@ -142,6 +144,7 @@ pub fn resolve_streaming_tracks(url: &str) -> Result<Vec<TrackInfo>> {
                 collection: entry.collection,
                 artist: entry.artist,
                 album: entry.album,
+                album_uri: None,
             })
         })
         .collect()

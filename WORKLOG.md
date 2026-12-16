@@ -571,3 +571,17 @@
   can't run). `make release` ran clean end to end: the `gh run watch` wait
   covered the CI queue this time, which answers the open question from the
   last entry. The tap formula was updated and `brew upgrade looper` installed 0.18.0.
+
+## 2026-12-16: Spotify album and radio keys (`a` / `r`)
+- Footer shows `[a] Album   [r] Radio` for Spotify tracks; each plays right away
+  and replaces the current playlist. Radio is a `spotify:radio:<track id>`
+  target resolved through librespot's `get_radio_for_track`.
+- Footer wraps to two rows when one doesn't fit, so `Vol n%` is never pushed off
+  at 80+ columns. Fullscreen status line now shows `Vol n%` too.
+- Verified live: ignored test `live_radio_and_album_resolve`, plus `r` then `a`
+  in the real TUI.
+- Built, then dropped, `ss` = like on Spotify: it needed an internal Spotify
+  write endpoint. Favorites stay local to looper.
+- Decided: no "back" to the interrupted playlist. Revisit if losing the place
+  in a long mix gets annoying.
+- `cargo fmt` reformats unrelated files in this repo; don't run it wholesale.

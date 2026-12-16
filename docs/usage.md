@@ -78,8 +78,10 @@ looper play --url "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy"
 | `-` / `+` | Volume down / up (~2 dB per press, shown as `Vol n%` in the footer) |
 | `n` / `b` | Next / previous track (playlist mode) |
 | `l` | Loop the current playlist track (press again to disarm; `n`/`b` resume the playlist) |
+| `a` | Play the current Spotify song's album (replaces the current playlist) |
+| `r` | Play the current Spotify song's radio (replaces the current playlist) |
 | `f` | Toggle fullscreen visualizer |
-| `s` | Toggle favorite for the current track |
+| `s` | Toggle favorite for the current track (in looper's own history) |
 | `p` / `Esc` | Toggle the played-songs panel |
 | `/` | Open Spotify search |
 | `q` / `Ctrl-C` | Quit |

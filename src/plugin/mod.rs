@@ -33,6 +33,9 @@ pub struct TrackInfo {
     /// The track's own album, when the source provides one. Distinct from
     /// `collection`: a playlist track's `collection` is the playlist name.
     pub album: Option<String>,
+    /// `spotify:album:…` URI of the track's album (Spotify only), the replay
+    /// target for the `a` key.
+    pub album_uri: Option<String>,
 }
 
 pub trait ServicePlugin {

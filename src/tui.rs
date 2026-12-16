@@ -1030,13 +1030,14 @@ fn draw_normal_in(frame: &mut ratatui::Frame, area: ratatui::layout::Rect, state
     } else {
         text_height + 2
     };
+    let footer_height = footer_lines(state, area.width.saturating_sub(2)).len() as u16 + 2;
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(header_height), // header (+ art when present)
             Constraint::Min(0),                // visualizer — full width
             Constraint::Length(3),             // progress bar
-            Constraint::Length(3),             // footer
+            Constraint::Length(footer_height), // footer
         ])
         .split(area);
 
@@ -1566,32 +1567,64 @@ fn draw_progress(frame: &mut ratatui::Frame, area: ratatui::layout::Rect, state:
 
 // ── Footer ────────────────────────────────────────────────────────────────────
 
-fn draw_footer(frame: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &AppState) {
-    let mut spans = vec![
-        Span::styled("[Space]", Style::default().fg(Color::Rgb(255, 160, 50))),
-        Span::raw(" Pause/Resume   "),
-        Span::styled("[f]", Style::default().fg(Color::Rgb(255, 160, 50))),
-        Span::raw(" Fullscreen   "),
-        Span::styled("[s]", Style::default().fg(Color::Rgb(255, 160, 50))),
-        Span::raw(" Favorite   "),
+/// Key hints: one row when they fit, otherwise two, so a narrow pane doesn't
+/// clip the volume readout off the end.
+fn footer_lines(state: &AppState, width: u16) -> Vec<Line<'static>> {
+    let spotify = state.service.as_deref() == Some("Spotify");
+    let mut song = vec![
+        ("[Space]", "Pause/Resume".to_string()),
+        ("[f]", "Fullscreen".to_string()),
+        ("[s]", "Favorite".to_string()),
     ];
     // `l` only means something on a playlist track that isn't already the loop.
     if state.is_playlist && !state.solo_loop {
+        song.push(("[l]", "Loop".to_string()));
+    }
+    let mut rest = Vec::new();
+    if spotify {
+        rest.push(("[a]", "Album".to_string()));
+        rest.push(("[r]", "Radio".to_string()));
+    }
+    rest.extend([
+        ("[-/+]", format!("Vol {:.0}%", state.volume * 100.0)),
+        ("[p]", "Played".to_string()),
+        ("[q]", "Quit".to_string()),
+    ]);
+
+    let one_row = key_hints(&[song.clone(), rest.clone()].concat(), "   ");
+    if one_row.width() <= width as usize {
+        return vec![one_row];
+    }
+    [song, rest]
+        .iter()
+        .map(|keys| {
+            let roomy = key_hints(keys, "   ");
+            if roomy.width() <= width as usize {
+                roomy
+            } else {
+                key_hints(keys, " ")
+            }
+        })
+        .collect()
+}
+
+fn key_hints(keys: &[(&'static str, String)], gap: &'static str) -> Line<'static> {
+    let mut spans = Vec::new();
+    for (i, (key, label)) in keys.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::raw(gap));
+        }
         spans.push(Span::styled(
-            "[l]",
+            *key,
             Style::default().fg(Color::Rgb(255, 160, 50)),
         ));
-        spans.push(Span::raw(" Loop   "));
+        spans.push(Span::raw(format!(" {label}")));
     }
-    spans.extend([
-        Span::styled("[-/+]", Style::default().fg(Color::Rgb(255, 160, 50))),
-        Span::raw(format!(" Vol {:.0}%   ", state.volume * 100.0)),
-        Span::styled("[p]", Style::default().fg(Color::Rgb(255, 160, 50))),
-        Span::raw(" Played   "),
-        Span::styled("[q]", Style::default().fg(Color::Rgb(255, 160, 50))),
-        Span::raw(" Quit"),
-    ]);
-    let text = vec![Line::from(spans)];
+    Line::from(spans)
+}
+
+fn draw_footer(frame: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &AppState) {
+    let text = footer_lines(state, area.width.saturating_sub(2));
 
     let block = Block::default()
         .borders(Borders::ALL)
@@ -1689,6 +1722,10 @@ fn draw_micro_status(frame: &mut ratatui::Frame, area: ratatui::layout::Rect, st
             Style::default().fg(Color::Rgb(255, 180, 80)),
         ));
     }
+    spans.push(Span::styled(
+        format!("  Vol {:.0}%", state.volume * 100.0),
+        Style::default().fg(Color::Rgb(180, 180, 200)),
+    ));
     spans.push(Span::styled(
         "  [f] exit fullscreen",
         Style::default().fg(Color::Rgb(80, 80, 100)),
@@ -2212,6 +2249,30 @@ mod tests {
             .iter()
             .map(|span| span.content.as_ref())
             .collect()
+    }
+
+    #[test]
+    fn footer_offers_spotify_keys_only_for_spotify() {
+        let mut state = playback_state();
+        state.is_playlist = true;
+        let wide = footer_lines(&state, 200);
+        assert_eq!(wide.len(), 1);
+        let wide = wide[0].to_string();
+        assert!(wide.contains("[l] Loop   [a] Album   [r] Radio   [-/+] Vol 100%"));
+
+        state.service = Some("YouTube".into());
+        let other = footer_lines(&state, 200)[0].to_string();
+        assert!(!other.contains("Album") && !other.contains("Radio"));
+    }
+
+    #[test]
+    fn footer_wraps_instead_of_clipping_at_80_columns() {
+        let mut state = playback_state();
+        state.is_playlist = true;
+        let rows = footer_lines(&state, 78);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.width() <= 78));
+        assert!(rows[1].to_string().contains("[-/+] Vol 100%"));
     }
 
     #[test]

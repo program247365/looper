@@ -322,6 +322,8 @@ fn browse_history_session(
                     | KeyCommand::ToggleFullscreen
                     | KeyCommand::ToggleFavorite
                     | KeyCommand::ToggleLoopCurrent
+                    | KeyCommand::PlayAlbum
+                    | KeyCommand::PlayRadio
                     | KeyCommand::VolumeUp
                     | KeyCommand::VolumeDown
                     | KeyCommand::ToggleHistory
@@ -436,6 +438,7 @@ fn play_file_session(
                     collection: None,
                     artist: None,
                     album: None,
+                    album_uri: None,
                 }],
                 false,
                 ctx,
@@ -1075,6 +1078,13 @@ fn dispatch_command(
             }
             Ok(None)
         }
+        // Spotify-only; both are inert for tracks that have no such target.
+        KeyCommand::PlayAlbum => Ok(track.album_uri.clone().map(LoopAction::ReplayTarget)),
+        KeyCommand::PlayRadio => Ok(track
+            .source_url
+            .as_deref()
+            .and_then(crate::spotify::radio_target)
+            .map(LoopAction::ReplayTarget)),
         KeyCommand::VolumeUp | KeyCommand::VolumeDown => {
             state.volume = if matches!(cmd, KeyCommand::VolumeUp) {
                 volume_up(state.volume)
@@ -1424,6 +1434,8 @@ pub(crate) enum KeyCommand {
     ToggleFullscreen,
     ToggleFavorite,
     ToggleLoopCurrent,
+    PlayAlbum,
+    PlayRadio,
     VolumeUp,
     VolumeDown,
     ToggleHistory,
@@ -1492,6 +1504,8 @@ fn handle_key_event(key: KeyEvent, state: &AppState) -> KeyCommand {
             (KeyCode::Char('f'), _) => KeyCommand::ToggleFullscreen,
             (KeyCode::Char('s'), _) => KeyCommand::ToggleFavorite,
             (KeyCode::Char('l'), _) => KeyCommand::ToggleLoopCurrent,
+            (KeyCode::Char('a'), _) => KeyCommand::PlayAlbum,
+            (KeyCode::Char('r'), _) => KeyCommand::PlayRadio,
             (KeyCode::Char('-'), _) => KeyCommand::VolumeDown,
             (KeyCode::Char('='), _) | (KeyCode::Char('+'), _) => KeyCommand::VolumeUp,
             (KeyCode::Char('/'), _) => KeyCommand::SearchOpen,
@@ -2528,6 +2542,20 @@ mod tests {
             ),
             KeyCommand::ToggleLoopCurrent,
         );
+    }
+
+    #[test]
+    fn a_and_r_map_to_album_and_radio() {
+        let mut state = base_state();
+        let press = |c, state: &AppState| {
+            handle_key_event(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), state)
+        };
+        assert_eq!(press('a', &state), KeyCommand::PlayAlbum);
+        assert_eq!(press('r', &state), KeyCommand::PlayRadio);
+
+        // `r` still reverses the sort while the history panel is open.
+        state.history_panel = Some(HistoryPanelState::fresh());
+        assert_eq!(press('r', &state), KeyCommand::HistoryReverse);
     }
 
     #[test]
