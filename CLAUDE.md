@@ -387,6 +387,10 @@ There are now two major UI modes:
   (`SessionOutcome::BackToHistory`) rather than exiting. Quitting playback with
   `q` still exits the app (`SessionOutcome::Quit`). This is intentional — a
   "jukebox historian" accumulates links that inevitably rot.
+- Spotify streams at 320 kbps Ogg Vorbis (`Bitrate320` in `open_playback`;
+  librespot's own default is 160). Spotify Lossless is **not possible** here: it
+  sits behind DRM librespot doesn't support, and its maintainers stopped that
+  work after hearing from Spotify (librespot-org/librespot#1583).
 - Spotify playback uses librespot (reverse-engineered Spotify Connect),
   **Premium-only**, with a custom librespot `Sink` feeding rodio so the
   visualizer keeps working — rather than librespot's own rodio backend (which

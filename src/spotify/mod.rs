@@ -32,7 +32,7 @@ use librespot_core::session::Session;
 use librespot_core::spotify_uri::SpotifyUri;
 use librespot_metadata::audio::AudioItem;
 use librespot_metadata::{Album, Metadata, Playlist, Track};
-use librespot_playback::config::PlayerConfig;
+use librespot_playback::config::{Bitrate, PlayerConfig};
 use librespot_playback::mixer::NoOpVolume;
 use librespot_playback::player::{Player, PlayerEvent};
 use tokio::runtime::Runtime;
@@ -426,7 +426,13 @@ pub fn open_playback(
         };
 
         let player = Player::new(
-            PlayerConfig::default(),
+            // librespot defaults to 160 kbps. 320 is Premium's lossy maximum and
+            // the best librespot can do: it doesn't support Spotify Lossless
+            // (librespot-org/librespot#1583).
+            PlayerConfig {
+                bitrate: Bitrate::Bitrate320,
+                ..PlayerConfig::default()
+            },
             session,
             Box::new(NoOpVolume),
             move || Box::new(spotify_sink),

@@ -593,3 +593,9 @@
   saw it appear, removed it again (item count back to the original).
 - Add-only; no unlike, and the footer doesn't know about pre-existing likes.
 - Revisit: if likes start failing, check `/collection/v2/write` first.
+
+## 2026-12-16: Spotify streams at 320 kbps instead of 160
+- We'd always used librespot's default (160 kbps). Now `Bitrate320`, Premium's
+  lossy maximum. Measured on one track's cached files: 163 -> 344 kbps.
+- Lossless isn't available through librespot (DRM; librespot#1583), so this is
+  the ceiling. The 1 GiB audio cache now holds about half as many songs.
