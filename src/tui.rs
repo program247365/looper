@@ -888,7 +888,7 @@ pub fn draw_spotify_login_prompt(frame: &mut ratatui::Frame, detail: &str) {
         )]),
         Line::from(""),
         Line::from(vec![Span::styled(
-            "Your Spotify login has expired or been revoked.",
+            "Log in with a Spotify Premium account to play this.",
             Style::default()
                 .fg(Color::Rgb(230, 230, 240))
                 .add_modifier(Modifier::BOLD),
@@ -906,7 +906,7 @@ pub fn draw_spotify_login_prompt(frame: &mut ratatui::Frame, detail: &str) {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                " log in again    ",
+                " log in    ",
                 Style::default().fg(Color::Rgb(150, 150, 170)),
             ),
             Span::styled(
@@ -1093,7 +1093,7 @@ pub fn draw_picks_browser(
         BrowserTab::Picks,
         sync_warning,
         "enter play  j/k move  / search  q quit",
-        "Hand-picked and shipped with looper. Press enter to start the loop.",
+        "Hand-picked and shipped with looper. Spotify picks need Premium.",
         "`looper play --url ...` jumps straight into playback.",
     );
     let dim_style = Style::default().fg(Color::Rgb(170, 175, 200));
@@ -2660,6 +2660,25 @@ mod tests {
         assert!(!buffer_contains(&terminal, "≡ CITADEL"));
         assert!(buffer_contains(&terminal, "≡ TRON: Legacy Reconfigured"));
         assert!(buffer_contains(&terminal, "Ambient Outpost, 2 hours"));
+    }
+
+    #[test]
+    fn spotify_premium_requirement_is_visible_before_and_at_login() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|f| draw_picks_browser(f, crate::picks::all(), 0, None))
+            .unwrap();
+        assert!(buffer_contains(&terminal, "Spotify picks need Premium."));
+        terminal
+            .draw(|f| draw_spotify_login_prompt(f, "no cached login"))
+            .unwrap();
+        assert!(buffer_contains(
+            &terminal,
+            "Log in with a Spotify Premium account to play this."
+        ));
+        // Shown to first-time users too, who have no login to expire.
+        assert!(!buffer_contains(&terminal, "expired"));
+        assert!(!buffer_contains(&terminal, "log in again"));
     }
 
     #[test]
