@@ -81,7 +81,8 @@ impl HistorySortField {
 /// Whether a history row is a single track or a whole playlist/album. Stored
 /// as TEXT in SQLite; anything unrecognized reads back as `Track` so a DB
 /// touched by a newer looper can't break an older one.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum RecordKind {
     Track,
     Collection,

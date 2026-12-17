@@ -35,6 +35,8 @@ symphonia = { version = "0.5", default-features = false }
 rodio = { version = "0.22", default-features = false, features = ["playback", "mp3", "wav", "flac", "vorbis"] }
 souvlaki = { version = "0.8", default-features = false, features = ["use_zbus"] }
 structopt = "0.3.21"
+# Parses the embedded assets/picks.toml. Already in the tree via diesel_migrations.
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 # Already in the tree transitively via stream-download; the direct dep is only
 # for CancellationToken, used to cancel stream downloads at player teardown.

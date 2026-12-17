@@ -1,0 +1,129 @@
+# Editor's Picks: what bare `looper` opens on.
+#
+# - The order here is the order on screen. Keep a pick that works without
+#   Spotify Premium first.
+# - Use clean URLs: no `?si=` share tracking, no youtu.be links.
+# - No personalized Spotify mixes; they differ per listener.
+# - HypeM supports single tracks only.
+#
+# `cargo test picks` checks all of this and pins the number of picks.
+
+[[pick]]
+title = "under the fabric (Mexico City)"
+url = "https://www.youtube.com/watch?v=0sZF6YzhrRU"
+kind = "track"
+note = "Fred again.. & LATIN MAFIA"
+
+[[pick]]
+title = "DUNE Ambience for Work and Study"
+url = "https://www.youtube.com/watch?v=00O5bX8rpLk"
+kind = "track"
+note = "Empyreal Ambient, 3 hours"
+
+[[pick]]
+title = "this is what deep ambient techno is supposed to feel like"
+url = "https://www.youtube.com/watch?v=eeD0bjlVggo"
+kind = "track"
+note = "lowkey ambient, 1 hour"
+
+[[pick]]
+title = "Music for Work: Deep Focus Mix"
+url = "https://www.youtube.com/watch?v=xAR6N9N8e6U"
+kind = "track"
+note = "Chill Music Lab, 90 min"
+
+[[pick]]
+title = "CITADEL Mountain Outpost"
+url = "https://www.youtube.com/watch?v=Dvwaq1rwioQ"
+kind = "track"
+note = "Ambient Outpost, 2 hours"
+
+[[pick]]
+title = "Star Wars: Across the Stars (Piano)"
+url = "https://www.youtube.com/watch?v=ZdyiXIlKe_Y"
+kind = "track"
+note = "Patrik Pietschmann"
+
+[[pick]]
+title = "F1: Hans Zimmer (Cinematic Piano Solo)"
+url = "https://www.youtube.com/watch?v=KsazHoyNdxY"
+kind = "track"
+note = "Katherine Cordova"
+
+[[pick]]
+title = "ALONE: Dark Forest"
+url = "https://www.youtube.com/watch?v=bNmP4NsYgRI"
+kind = "track"
+note = "Ambient Outpost, 2 hours"
+
+[[pick]]
+title = "Winter Mission Outpost 3"
+url = "https://www.youtube.com/watch?v=08sjZqaxRoU"
+kind = "track"
+note = "Ambient Outpost, 2 hours"
+
+[[pick]]
+title = "pure logic."
+url = "https://www.youtube.com/watch?v=53VgNxEhGZo"
+kind = "track"
+note = "deep archive, 2 hours"
+
+[[pick]]
+title = "The Most Relaxing INTERSTELLAR Music"
+url = "https://www.youtube.com/watch?v=QR8kuofFY7M"
+kind = "track"
+note = "Ambient Cinematics, 10 hours"
+
+[[pick]]
+title = "just turn it on for ten hours."
+url = "https://www.youtube.com/watch?v=8hnBARKWUy4"
+kind = "track"
+note = "hijaq., 10 hours"
+
+[[pick]]
+title = "SILENT Watch"
+url = "https://www.youtube.com/watch?v=hSwcHHPcw2o"
+kind = "track"
+note = "Ambient Outpost, 2 hours"
+
+[[pick]]
+title = "DesignerMX"
+url = "https://open.spotify.com/playlist/1pGjb83id4nkynRfhNkzcZ"
+kind = "collection"
+note = "playlist"
+
+[[pick]]
+title = "TRON: Legacy - The Complete Edition"
+url = "https://open.spotify.com/album/3AMXFnwHWXCvNr5NCCpLZI"
+kind = "collection"
+note = "Daft Punk"
+
+[[pick]]
+title = "The Social Network"
+url = "https://open.spotify.com/album/1ijkFiMeHopKkHyvQCWxUa"
+kind = "collection"
+note = "Trent Reznor & Atticus Ross"
+
+[[pick]]
+title = "TRON: Legacy Reconfigured"
+url = "https://open.spotify.com/album/382ObEPsp2rxGrnsizN5TX"
+kind = "collection"
+note = "Daft Punk"
+
+[[pick]]
+title = "I Wrote You A Letter"
+url = "https://open.spotify.com/album/1EHDAMMjP2UCAEdmqf7704"
+kind = "collection"
+note = "M83"
+
+[[pick]]
+title = "Hurry Up, We're Dreaming"
+url = "https://open.spotify.com/album/6EB14IXV5oyOiItGBv7mtG"
+kind = "collection"
+note = "M83"
+
+[[pick]]
+title = "No Man's Sky: Music For An Infinite Universe"
+url = "https://open.spotify.com/album/0ZGVyb6ue49aXwtwAbOWfJ"
+kind = "collection"
+note = "65daysofstatic"
