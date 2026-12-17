@@ -28,6 +28,7 @@ use crate::download::{DownloadEvent, LoadingPhase};
 use crate::media_controls::MediaSessionHandle;
 use crate::palette::Palette;
 use crate::cache;
+use crate::picks;
 use crate::playback_input::PlaybackInput;
 use crate::plugin::{self, hypem, ytdlp, TrackInfo};
 use crate::quips::startup_quip;
@@ -37,9 +38,9 @@ use crate::storage::{
     Storage, SyncWarning,
 };
 use crate::tui::{
-    draw, draw_download_error, draw_history_browser, draw_replay_error, draw_search_overlay, draw_spotify_login_prompt,
+    draw, draw_download_error, draw_history_browser, draw_picks_browser, draw_replay_error, draw_search_overlay, draw_spotify_login_prompt,
     draw_spotify_login_wait, draw_startup, first_item, flatten_discography, flatten_results,
-    last_item, next_item, prev_item, restore_terminal, setup_terminal, AppState, HistoryPanelState,
+    last_item, next_item, prev_item, restore_terminal, setup_terminal, AppState, BrowserTab, HistoryPanelState,
     ProgressTrack, SearchEntry, SearchFocus, SearchPanelState, SearchStatus,
     SpotifyLike, SpotifyLoginScreenState, StartupProgressState, StartupScreenState, HEADER_ART_ROWS, N_BANDS,
 };
@@ -53,7 +54,7 @@ pub struct PlaybackContext<'a> {
 
 pub fn browse_history(ctx: PlaybackContext) -> Result<()> {
     run_terminal_session(|terminal, title_state, picker| {
-        browse_history_session(terminal, title_state, &ctx, picker)
+        browse_history_session(terminal, title_state, &ctx, picker, BrowserTab::Picks)
     })
 }
 
@@ -66,7 +67,7 @@ pub fn play_file(url: &str, ctx: PlaybackContext) -> Result<()> {
         match play_file_session(terminal, title_state, url, &ctx, picker)? {
             SessionOutcome::Quit => Ok(()),
             SessionOutcome::BackToHistory => {
-                browse_history_session(terminal, title_state, &ctx, picker)
+                browse_history_session(terminal, title_state, &ctx, picker, BrowserTab::History)
             }
         }
     })
@@ -107,6 +108,7 @@ fn browse_history_session(
     title_state: &mut TitleState,
     ctx: &PlaybackContext,
     picker: Option<&Picker>,
+    initial_tab: BrowserTab,
 ) -> Result<()> {
     let mut startup = StartupScreenState {
         status: "opening your history...".to_string(),
@@ -115,7 +117,7 @@ fn browse_history_session(
         progress: None,
         sync_warning: None,
     };
-    title_state.set("looper — playlist history".to_string())?;
+    title_state.set(browser_window_title(initial_tab).to_string())?;
     terminal.draw(|frame| draw_startup(frame, &startup))?;
 
     let (storage, sync_warning) = Storage::open_and_migrate()?;
@@ -124,12 +126,24 @@ fn browse_history_session(
     let mut panel = HistoryPanelState::fresh();
     refresh_history_panel(&mut panel, &storage)?;
     let mut search: Option<SearchPanelState> = None;
+    let picks = picks::all();
+    let mut picks_selected = 0;
+    let mut tab = initial_tab;
+    let draw_tab = |frame: &mut ratatui::Frame,
+                    tab: BrowserTab,
+                    picks_selected: usize,
+                    panel: &HistoryPanelState| match tab {
+        BrowserTab::Picks => {
+            draw_picks_browser(frame, picks, picks_selected, sync_warning.as_ref())
+        }
+        BrowserTab::History => draw_history_browser(frame, panel, sync_warning.as_ref()),
+    };
 
     loop {
         startup.frame_count += 1;
-        title_state.set("looper — playlist history".to_string())?;
+        title_state.set(browser_window_title(tab).to_string())?;
         terminal.draw(|frame| {
-            draw_history_browser(frame, &panel, sync_warning.as_ref());
+            draw_tab(frame, tab, picks_selected, &panel);
             if let Some(search_panel) = &search {
                 draw_search_overlay(frame, search_panel);
             }
@@ -158,7 +172,7 @@ fn browse_history_session(
                             if !search_panel.input.trim().is_empty() {
                                 search_panel.status = SearchStatus::Searching;
                                 terminal.draw(|frame| {
-                                    draw_history_browser(frame, &panel, sync_warning.as_ref());
+                                    draw_tab(frame, tab, picks_selected, &panel);
                                     draw_search_overlay(frame, search_panel);
                                 })?;
                                 execute_search(search_panel);
@@ -213,7 +227,7 @@ fn browse_history_session(
                                     search_panel.pending_artist = Some(item);
                                     search_panel.status = SearchStatus::Searching;
                                     terminal.draw(|frame| {
-                                        draw_history_browser(frame, &panel, sync_warning.as_ref());
+                                        draw_tab(frame, tab, picks_selected, &panel);
                                         draw_search_overlay(frame, search_panel);
                                     })?;
                                     execute_search(search_panel);
@@ -245,7 +259,17 @@ fn browse_history_session(
                     }
                     continue;
                 }
-                match handle_history_browser_key_event(key, &panel) {
+                let command = match tab {
+                    BrowserTab::Picks => handle_picks_key_event(key),
+                    BrowserTab::History => handle_history_browser_key_event(key, &panel),
+                };
+                match command {
+                    KeyCommand::SwitchTab => {
+                        tab = match tab {
+                            BrowserTab::Picks => BrowserTab::History,
+                            BrowserTab::History => BrowserTab::Picks,
+                        };
+                    }
                     KeyCommand::SearchOpen => {
                         search = Some(SearchPanelState::new());
                     }
@@ -254,12 +278,20 @@ fn browse_history_session(
                         return Ok(());
                     }
                     KeyCommand::HistoryNext => {
-                        if panel.selected + 1 < panel.rows.len() {
-                            panel.selected += 1;
+                        let (selected, len) = match tab {
+                            BrowserTab::Picks => (&mut picks_selected, picks.len()),
+                            BrowserTab::History => (&mut panel.selected, panel.rows.len()),
+                        };
+                        if *selected + 1 < len {
+                            *selected += 1;
                         }
                     }
                     KeyCommand::HistoryPrev => {
-                        panel.selected = panel.selected.saturating_sub(1);
+                        let selected = match tab {
+                            BrowserTab::Picks => &mut picks_selected,
+                            BrowserTab::History => &mut panel.selected,
+                        };
+                        *selected = selected.saturating_sub(1);
                     }
                     KeyCommand::HistorySortNext => {
                         panel.sort_field = panel.sort_field.next();
@@ -300,8 +332,16 @@ fn browse_history_session(
                         panel.pending_delete = false;
                     }
                     KeyCommand::HistoryReplay => {
-                        if let Some(row) = panel.rows.get(panel.selected) {
-                            let target = row.replay_target.clone();
+                        let target = match tab {
+                            BrowserTab::Picks => {
+                                picks.get(picks_selected).map(|pick| pick.url.clone())
+                            }
+                            BrowserTab::History => panel
+                                .rows
+                                .get(panel.selected)
+                                .map(|row| row.replay_target.clone()),
+                        };
+                        if let Some(target) = target {
                             match play_file_session(terminal, title_state, &target, ctx, picker)? {
                                 SessionOutcome::Quit => {
                                     push_replica_best_effort(&storage);
@@ -1350,7 +1390,8 @@ fn dispatch_command(
             }
             Ok(None)
         }
-        KeyCommand::None => Ok(None),
+        // Tabs exist only on the landing browser.
+        KeyCommand::None | KeyCommand::SwitchTab => Ok(None),
     }
 }
 
@@ -1485,6 +1526,7 @@ pub(crate) enum KeyCommand {
     VolumeUp,
     VolumeDown,
     ToggleHistory,
+    SwitchTab,
     HistoryNext,
     HistoryPrev,
     HistorySortNext,
@@ -1564,6 +1606,27 @@ fn handle_key_event(key: KeyEvent, state: &AppState) -> KeyCommand {
     }
 }
 
+fn browser_window_title(tab: BrowserTab) -> &'static str {
+    match tab {
+        BrowserTab::Picks => "looper — editor's picks",
+        BrowserTab::History => "looper — playlist history",
+    }
+}
+
+/// Picks are a fixed list, so History's sort, star, delete and cache keys do
+/// nothing here.
+fn handle_picks_key_event(key: KeyEvent) -> KeyCommand {
+    match (key.code, key.modifiers) {
+        (KeyCode::Char('j'), _) => KeyCommand::HistoryNext,
+        (KeyCode::Char('k'), _) => KeyCommand::HistoryPrev,
+        (KeyCode::Char('/'), _) => KeyCommand::SearchOpen,
+        (KeyCode::Enter, _) => KeyCommand::HistoryReplay,
+        (KeyCode::Tab, _) => KeyCommand::SwitchTab,
+        (KeyCode::Char('q'), _) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => KeyCommand::Quit,
+        _ => KeyCommand::None,
+    }
+}
+
 fn handle_history_browser_key_event(key: KeyEvent, panel: &HistoryPanelState) -> KeyCommand {
     if panel.pending_delete {
         return match key.code {
@@ -1580,6 +1643,7 @@ fn handle_history_browser_key_event(key: KeyEvent, panel: &HistoryPanelState) ->
         (KeyCode::Char('s'), _) if !panel.rows.is_empty() => KeyCommand::HistoryToggleFavorite,
         (KeyCode::Char('d'), _) if !panel.rows.is_empty() => KeyCommand::HistoryDelete,
         (KeyCode::Char('/'), _) => KeyCommand::SearchOpen,
+        (KeyCode::Tab, _) => KeyCommand::SwitchTab,
         (KeyCode::Enter, _) if !panel.rows.is_empty() => KeyCommand::HistoryReplay,
         (KeyCode::Char('q'), _) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => KeyCommand::Quit,
         // After the Ctrl-C arm on purpose — both are `Char('c')`.
@@ -3026,6 +3090,37 @@ mod tests {
                 &panel
             ),
             KeyCommand::Quit
+        );
+    }
+
+    #[test]
+    fn picks_tab_routes_only_its_own_keys() {
+        let press = |code| handle_picks_key_event(KeyEvent::new(code, KeyModifiers::NONE));
+        assert_eq!(press(KeyCode::Char('j')), KeyCommand::HistoryNext);
+        assert_eq!(press(KeyCode::Char('k')), KeyCommand::HistoryPrev);
+        assert_eq!(press(KeyCode::Enter), KeyCommand::HistoryReplay);
+        assert_eq!(press(KeyCode::Char('/')), KeyCommand::SearchOpen);
+        assert_eq!(press(KeyCode::Tab), KeyCommand::SwitchTab);
+        assert_eq!(press(KeyCode::Char('q')), KeyCommand::Quit);
+        for key in ['h', 'l', 'r', 's', 'd', 'c'] {
+            assert_eq!(press(KeyCode::Char(key)), KeyCommand::None, "{key}");
+        }
+        assert_eq!(
+            handle_picks_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            KeyCommand::Quit
+        );
+    }
+
+    #[test]
+    fn tab_leaves_history_even_when_empty_but_not_mid_delete() {
+        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(
+            handle_history_browser_key_event(tab, &HistoryPanelState::fresh()),
+            KeyCommand::SwitchTab
+        );
+        assert_eq!(
+            handle_history_browser_key_event(tab, &panel_with_one_row(true)),
+            KeyCommand::HistoryDeleteCancel
         );
     }
 

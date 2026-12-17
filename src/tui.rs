@@ -24,6 +24,7 @@ use std::collections::HashSet;
 
 use crate::cache::{CacheIndex, CacheState};
 use crate::palette::Palette;
+use crate::picks::Pick;
 use crate::storage::{HistoryRow, HistorySortField, RecordKind, SyncWarning};
 
 pub const N_BANDS: usize = 32;
@@ -125,6 +126,13 @@ pub struct ProgressTrack {
     pub track_width: u16,
     pub top: u16,
     pub bottom: u16,
+}
+
+/// Which list the landing browser shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserTab {
+    Picks,
+    History,
 }
 
 #[derive(Clone, Default)]
@@ -973,11 +981,16 @@ pub fn draw_spotify_login_wait(frame: &mut ratatui::Frame, state: &SpotifyLoginS
     );
 }
 
-pub fn draw_history_browser(
+/// Chrome shared by both landing tabs: sync warning, tab bar with key hints,
+/// and a one-line footer. Returns the area left for the tab's list.
+fn draw_browser_frame(
     frame: &mut ratatui::Frame,
-    panel: &HistoryPanelState,
+    tab: BrowserTab,
     sync_warning: Option<&SyncWarning>,
-) {
+    keys: &str,
+    blurb: &str,
+    footer: &str,
+) -> Rect {
     frame.render_widget(Clear, frame.area());
     let area = match sync_warning {
         Some(warning) => {
@@ -999,19 +1012,30 @@ pub fn draw_history_browser(
         ])
         .split(area);
 
+    let active = Style::default()
+        .fg(Color::Rgb(255, 180, 80))
+        .add_modifier(Modifier::BOLD);
+    let dim = Style::default().fg(Color::Rgb(150, 150, 170));
+    let (picks, history) = match tab {
+        BrowserTab::Picks => (
+            Span::styled("[ Editor's Picks ]", active),
+            Span::styled("History", dim),
+        ),
+        BrowserTab::History => (
+            Span::styled("Editor's Picks", dim),
+            Span::styled("[ History ]", active),
+        ),
+    };
     let header = vec![
+        Line::from(vec![
+            picks,
+            Span::raw("   "),
+            history,
+            Span::styled("      tab switch", dim),
+        ]),
+        Line::from(vec![Span::styled(keys.to_string(), dim)]),
         Line::from(vec![Span::styled(
-            "Playlist History",
-            Style::default()
-                .fg(Color::Rgb(255, 180, 80))
-                .add_modifier(Modifier::BOLD),
-        )]),
-        Line::from(vec![Span::styled(
-            "enter replay  j/k move  h/l sort  r reverse  c cached  s star  q quit",
-            Style::default().fg(Color::Rgb(150, 150, 170)),
-        )]),
-        Line::from(vec![Span::styled(
-            "No track is playing. Pick something from history to start the loop.",
+            blurb.to_string(),
             Style::default().fg(Color::Rgb(180, 180, 200)),
         )]),
     ];
@@ -1023,21 +1047,113 @@ pub fn draw_history_browser(
         ),
         chunks[0],
     );
-
-    draw_history_table(
-        frame,
-        chunks[1],
-        panel,
-        "Played Songs",
-        "Tiny jukebox historian online. It remembers everything, especially your repeats.",
-    );
     frame.render_widget(
         Paragraph::new(vec![Line::from(vec![Span::styled(
-            "Bare `looper` now opens here first. `looper play --url ...` still jumps straight into playback.",
+            footer.to_string(),
             Style::default().fg(Color::Rgb(120, 120, 145)),
         )])]),
         chunks[2],
     );
+    chunks[1]
+}
+
+pub fn draw_history_browser(
+    frame: &mut ratatui::Frame,
+    panel: &HistoryPanelState,
+    sync_warning: Option<&SyncWarning>,
+) {
+    let area = draw_browser_frame(
+        frame,
+        BrowserTab::History,
+        sync_warning,
+        "enter replay  j/k move  h/l sort  r reverse  c cached  s star  q quit",
+        "No track is playing. Pick something from history to start the loop.",
+        "`looper` opens on Editor's Picks. `looper play --url ...` jumps straight into playback.",
+    );
+    draw_history_table(
+        frame,
+        area,
+        panel,
+        "Played Songs",
+        "Tiny jukebox historian online. It remembers everything, especially your repeats.",
+    );
+}
+
+pub fn draw_picks_browser(
+    frame: &mut ratatui::Frame,
+    picks: &[Pick],
+    selected: usize,
+    sync_warning: Option<&SyncWarning>,
+) {
+    let area = draw_browser_frame(
+        frame,
+        BrowserTab::Picks,
+        sync_warning,
+        "enter play  j/k move  / search  q quit",
+        "Hand-picked and shipped with looper. Press enter to start the loop.",
+        "`looper play --url ...` jumps straight into playback.",
+    );
+    let dim_style = Style::default().fg(Color::Rgb(170, 175, 200));
+    let rows: Vec<Row> = picks
+        .iter()
+        .map(|pick| {
+            Row::new(vec![
+                title_cell(&pick.title, pick.kind),
+                Cell::from(pick.platform()).style(dim_style),
+                Cell::from(pick.note.as_deref().unwrap_or_default()).style(dim_style),
+            ])
+        })
+        .collect();
+    let widths = [
+        Constraint::Min(20),    // title
+        Constraint::Length(10), // platform
+        Constraint::Length(28), // note
+    ];
+    let header = Row::new(vec!["Title", "Platform", "Note"]);
+    let table = browser_table(rows, widths, header).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Rgb(90, 90, 120))),
+    );
+    let mut state = TableState::default();
+    state.select(Some(selected));
+    frame.render_stateful_widget(table, area, &mut state);
+}
+
+/// Collections (playlists, albums) get a `≡` so they read apart from tracks.
+fn title_cell(title: &str, kind: RecordKind) -> Cell<'static> {
+    match kind {
+        RecordKind::Collection => {
+            Cell::from(format!("≡ {title}")).style(Style::default().fg(Color::Rgb(255, 205, 140)))
+        }
+        RecordKind::Track => Cell::from(title.to_string()),
+    }
+}
+
+/// Column header, text, and highlight styling shared by both landing tabs.
+fn browser_table<'a, const N: usize>(
+    rows: Vec<Row<'a>>,
+    widths: [Constraint; N],
+    header: Row<'a>,
+) -> Table<'a> {
+    Table::new(rows, widths)
+        .header(
+            header
+                .style(
+                    Style::default()
+                        .fg(Color::Rgb(255, 180, 80))
+                        .add_modifier(Modifier::BOLD),
+                )
+                .bottom_margin(1),
+        )
+        .column_spacing(2)
+        .style(Style::default().fg(Color::Rgb(210, 210, 220)))
+        .row_highlight_style(
+            Style::default()
+                .bg(Color::Rgb(45, 45, 65))
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        )
 }
 
 fn draw_normal_in(frame: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &mut AppState) {
@@ -2019,10 +2135,6 @@ fn draw_history_table(
             Constraint::Length(5),  // play count, right-aligned
         ];
 
-        let header_color = Color::Rgb(255, 180, 80);
-        let header_style = Style::default()
-            .fg(header_color)
-            .add_modifier(Modifier::BOLD);
         let header_row = Row::new(vec![
             Cell::from(""),
             Cell::from(""),
@@ -2031,9 +2143,7 @@ fn draw_history_table(
             Cell::from("Last Played"),
             Cell::from(Line::from("Time").alignment(Alignment::Right)),
             Cell::from(Line::from("Plays").alignment(Alignment::Right)),
-        ])
-        .style(header_style)
-        .bottom_margin(1);
+        ]);
 
         let dim_style = Style::default().fg(Color::Rgb(170, 175, 200));
         let body_rows: Vec<Row> = panel
@@ -2043,11 +2153,6 @@ fn draw_history_table(
                 let marker = if row.is_favorite { "★" } else { " " };
                 let last_played = format_timestamp(row.last_played_at);
                 let total_time = format_total_play_time(row.total_play_seconds);
-                let title_cell = match row.kind {
-                    RecordKind::Collection => Cell::from(format!("≡ {}", row.title))
-                        .style(Style::default().fg(Color::Rgb(255, 205, 140))),
-                    RecordKind::Track => Cell::from(row.title.clone()),
-                };
                 // ● on disk, ○ downloadable but absent, blank for sources
                 // that never cache — a missing file only means something
                 // where a file was possible in the first place.
@@ -2063,7 +2168,7 @@ fn draw_history_table(
                 Row::new(vec![
                     Cell::from(marker).style(Style::default().fg(Color::Yellow)),
                     cache_cell,
-                    title_cell,
+                    title_cell(&row.title, row.kind),
                     Cell::from(row.platform.clone()).style(dim_style),
                     Cell::from(last_played).style(dim_style),
                     Cell::from(Line::from(total_time).alignment(Alignment::Right)),
@@ -2074,16 +2179,7 @@ fn draw_history_table(
             })
             .collect();
 
-        let table = Table::new(body_rows, widths)
-            .header(header_row)
-            .column_spacing(2)
-            .style(Style::default().fg(Color::Rgb(210, 210, 220)))
-            .row_highlight_style(
-                Style::default()
-                    .bg(Color::Rgb(45, 45, 65))
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD),
-            );
+        let table = browser_table(body_rows, widths, header_row);
 
         let mut state = TableState::default();
         state.select(Some(panel.selected));
@@ -2524,6 +2620,40 @@ mod tests {
             .unwrap();
         assert!(buffer_contains(&terminal, "History sync disabled"));
         assert!(buffer_contains(&terminal, "Full Disk Access"));
+    }
+
+    #[test]
+    fn picks_browser_renders_list_and_tabs() {
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let picks = crate::picks::all();
+        terminal
+            .draw(|f| draw_picks_browser(f, picks, 0, None))
+            .unwrap();
+        assert!(buffer_contains(&terminal, "[ Editor's Picks ]   History"));
+        assert!(buffer_contains(&terminal, "tab switch"));
+        assert!(buffer_contains(&terminal, "CITADEL Mountain Outpost"));
+        assert!(!buffer_contains(&terminal, "≡ CITADEL"));
+        assert!(buffer_contains(&terminal, "≡ TRON: Legacy Reconfigured"));
+        assert!(buffer_contains(&terminal, "Ambient Outpost, 2 hours"));
+    }
+
+    #[test]
+    fn picks_browser_scrolls_to_selection_at_80x24() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let picks = crate::picks::all();
+        terminal
+            .draw(|f| draw_picks_browser(f, picks, picks.len() - 1, None))
+            .unwrap();
+        assert!(buffer_contains(&terminal, "No Man's Sky"));
+    }
+
+    #[test]
+    fn history_browser_shows_tabs() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|f| draw_history_browser(f, &HistoryPanelState::fresh(), None))
+            .unwrap();
+        assert!(buffer_contains(&terminal, "Editor's Picks   [ History ]"));
     }
 
     #[test]
