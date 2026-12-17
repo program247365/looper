@@ -20,6 +20,7 @@ zone.
 - **Loops the way you want** — single tracks forever; playlists and albums play through, then repeat
 - **Native Now Playing** — album art, artist, and album in macOS Control Center / lock screen, [Raycast](https://www.raycast.com)'s Now Playing widget, and Linux MPRIS, plus play/pause/next/previous media keys
 - **Software volume** — `-`/`+` trim playback in ~2 dB steps below your hardware's coarse volume steps, persisted per machine
+- **Editor's Picks** — a curated list ships with looper, so there's something to play the moment it's installed
 - **Remembers everything** — SQLite-backed history and favorites, with optional cross-device sync
 - **Offline-first and resilient** — a fast local DB, cached downloads, automatic Spotify reconnect, and graceful handling of dead links
 
@@ -36,7 +37,7 @@ see [Installation](docs/installation.md).
 ## Quick start
 
 ```shell
-looper                                              # browse your history; Enter to replay
+looper                                              # open Editor's Picks; Tab for your history
 looper play --url ~/music/focus.mp3                 # a local file, on loop
 looper play --url "https://www.youtube.com/watch?v=xAR6N9N8e6U"
 ```
@@ -60,7 +61,8 @@ That takes a free Spotify API app of your own — one-time setup in
 
 ![Playlist history browser](screenshots/history.png)
 
-*The history browser — bare `looper` opens here. Every track and playlist
+*The History tab — bare `looper` opens on Editor's Picks, and `Tab` gets you
+here. Every track and playlist
 you've played, sortable by favorites, last played, or time played; `Enter`
 replays anything, `s` stars a favorite.*
 

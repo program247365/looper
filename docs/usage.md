@@ -8,9 +8,21 @@
 looper
 ```
 
-Opens the playlist-history browser with no active playback. Press `Enter` on a
-row to start playing it. To skip the browser and jump straight into playback,
-use `looper play --url ...`.
+Opens on Editor's Picks, a curated list that ships with looper. Press `Enter`
+on a row to start playing it, or `Tab` to switch to your playback history. To
+skip the browser and jump straight into playback, use `looper play --url ...`.
+
+| Key | Action on Editor's Picks |
+|-----|--------|
+| `j` / `k` | Move selection down / up |
+| `Enter` | Play the selected pick |
+| `Tab` | Switch between Editor's Picks and History |
+| `/` | Open Spotify search |
+| `q` / `Ctrl-C` | Quit |
+
+`≡` marks playlists and albums. Spotify picks need a Premium account (see
+[Spotify](spotify.md)). Anything you play from the list also lands in your
+history.
 
 ## Local files
 
@@ -100,7 +112,7 @@ the background — see [Now Playing & Media Keys](now-playing.md).
 
 ## Played-songs panel
 
-Bare `looper` opens directly into playlist history. During playback the panel is
+From bare `looper`, press `Tab` to reach this list. During playback the panel is
 hidden by default and opens over the minimal UI.
 
 | Key | Action |

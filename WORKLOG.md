@@ -607,3 +607,17 @@
   runner for 15 min ("not acquired by Runner"). `gh run rerun <id> --failed`
   then `make bump-formula` recovered it; the tag didn't need to move.
 - Revisit: `make release` could do that rerun itself if this keeps happening.
+
+## 2026-12-17: Editor's Picks, a curated list that ships with looper
+- Bare `looper` now opens on a Picks tab (`assets/picks.toml`, 20 entries,
+  embedded in the binary); `tab` switches to History. `looper play --url` dead
+  ends still land on History.
+- Chose a separate tab over seeding history or pinning picks above it: seeding
+  invents play dates, pinning needs special cases for sort/filter/star/delete.
+- A pick that works without Spotify Premium stays first, so a fresh install can
+  play something straight away.
+- Failure modals only offer "remove from history" when there is a row to remove.
+- Revisit: replaying a history row for a local file that no longer exists exits
+  looper with an error instead of showing the "track unavailable" modal.
+- Revisit: Spotify links keep `?si=` in the history key, so the same playlist
+  opened from two share links gets two rows.

@@ -103,6 +103,8 @@ Tap repo: https://github.com/program247365/homebrew-tap
 - `src/media_controls.rs` — cross-platform façade over `souvlaki::MediaControls`. `MediaSession::start()` returns a `(MediaSession, Receiver<KeyCommand>)`; the souvlaki callback translates `MediaControlEvent` into `KeyCommand` and forwards via the channel. `MediaSessionHandle` (cheap-cloneable, `Arc<Mutex<MediaControls>>`) exposes `set_metadata` and `set_playback` for the TUI thread to update Now Playing.
 - `src/macos_runloop.rs` — macOS-only. Spawns the TUI body on a `looper-tui` worker thread and runs `NSApp.run()` on the main thread. The worker calls `std::process::exit` on completion to terminate the run loop. Activation policy is `Accessory` so looper does not appear in the Dock.
 - `src/tui.rs` — playback TUI and loading TUI rendering
+- `src/picks.rs` — Editor's Picks, the curated list bare `looper` opens on.
+  Embedded from `assets/picks.toml`; see "TUI states" below.
 - `src/palette.rs` — visualizer color schemes sampled from album art (see
   "Album-art palette" below)
 - `src/download.rs` — loading/progress state models and helpers for formatting bytes/speed/ETA
@@ -256,7 +258,13 @@ There are now two major UI modes:
   - progress bar
   - footer / micro-status
   - optional compact cache badge like `CACHE 42%`
-- history browser (`browse_history_session`) — the landing screen when `looper`
+- Editor's Picks (`draw_picks_browser`) — the tab bare `looper` opens on.
+  `browse_history_session` holds the current `BrowserTab`; `tab` switches to
+  History. Picks are static and never written to the DB; playing one records
+  history like any `play --url`. To change the list, edit `assets/picks.toml`
+  (screen order = file order), update the count in the `shipped_list_is_valid`
+  test, run `cargo test picks`, and release.
+- history browser (`browse_history_session`) — the History tab when `looper`
   is run with no `--url`; also reachable mid-playback via the `p` overlay. `enter`
   replays the selected row. Fresh panels sort by Last Played descending
   (`HistoryPanelState::fresh()`) so the just-played row is on top. Rows are
@@ -275,16 +283,18 @@ There are now two major UI modes:
 - a dead end reached from `looper play --url X` falls through to the history
   browser rather than exiting: `play_file` matches `SessionOutcome` and calls
   `browse_history_session` on `BackToHistory`. Both recovery modals offer
-  "[esc] history", so that entry point has to open one. `q` still exits.
+  "[esc] back" / "[any key] back", so that entry point has to open one — on
+  the History tab. `q` still exits.
 - "download failed" modal (`draw_download_error`) — shown when a track's audio
   download fails *after* resolve succeeded. Offers `r` retry, `n` skip track
-  (playlists only), `esc` back to history, `d` prune the row, `q` quit. Retry
+  (playlists only), `esc` back to the tab you came from, `d` prune the row (only when it has
+  one), `q` quit. Retry
   exists because these failures are often transient (an expired media URL, a
   rate-limited player client) where the same URL succeeds seconds later. The
   key map is a pure function (`download_failure_choice`) so it is unit-tested.
 - "track unavailable" modal (`draw_replay_error`) — non-fatal overlay shown when
-  a replay target can't be resolved; `d` prunes the dead row, any other key
-  returns to the history browser. Its detail line is the resolver's real error
+  a replay target can't be resolved; `d` prunes the dead row (offered only
+  when there is one), any other key returns to the tab you came from. Its detail line is the resolver's real error
   message (falling back to the generic guess only when the message is empty).
 - "Spotify login needed" modal + login waiting screen
   (`draw_spotify_login_prompt`, `draw_spotify_login_wait`) — shown instead of

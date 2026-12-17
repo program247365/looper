@@ -24,7 +24,8 @@ use play_loop::{browse_history, play_file, PlaybackContext};
 /// A CLI audio looper with a TUI visualizer — play local files, YouTube,
 /// SoundCloud, or HypeM tracks and playlists on repeat so you can stay in the zone.
 ///
-/// Run `looper` with no arguments to browse your playback history.
+/// Run `looper` with no arguments to pick something from Editor's Picks, or press
+/// Tab there to browse your playback history.
 ///
 /// Requires yt-dlp and ffmpeg for remote playback.
 ///
@@ -34,7 +35,7 @@ use play_loop::{browse_history, play_file, PlaybackContext};
     name = "looper",
     after_help = "\
 EXAMPLES:
-    Browse playback history (default):
+    Open Editor's Picks and your playback history (default):
         looper
 
     Play a local audio file on loop:
@@ -83,6 +84,11 @@ TUI CONTROLS:
     Previous       Skip to previous track in playlist
     Track info also appears in the system Now Playing widget
     (Control Center, lock screen, AirPods controls).
+
+  Editor's Picks (what `looper` opens on):
+    j / k          Navigate up / down
+    Enter          Play selected pick (Spotify picks need Premium)
+    Tab            Switch between Editor's Picks and History
 
   History panel:
     j / k          Navigate up / down

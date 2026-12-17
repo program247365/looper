@@ -45,7 +45,8 @@ Where it lives depends on your sync setup — see [Cross-device sync](sync.md).
 
 - startup applies pending embedded migrations automatically — no manual steps
   needed when upgrading
-- bare `looper` loads this history first and lets you replay from it
+- bare `looper` opens on Editor's Picks; `Tab` shows this history and lets you
+  replay from it
 - history is tracked per playable URL or canonical local file path
 - a playlist or album records a single replayable collection row (shown with a
   `≡` prefix) rather than a row per track; a track inside a playlist gets its
