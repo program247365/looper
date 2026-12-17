@@ -599,3 +599,11 @@
   lossy maximum. Measured on one track's cached files: 163 -> 344 kbps.
 - Lossless isn't available through librespot (DRM; librespot#1583), so this is
   the ceiling. The 1 GiB audio cache now holds about half as many songs.
+
+## 2026-12-16: Released v0.19.0 and v0.20.0
+- v0.19.0: album/radio keys, two-row footer. v0.20.0: `ss` like, 320 kbps.
+  Installed 0.20.0 through brew.
+- v0.19.0's first CI run failed without building: GitHub had no macOS arm64
+  runner for 15 min ("not acquired by Runner"). `gh run rerun <id> --failed`
+  then `make bump-formula` recovered it; the tag didn't need to move.
+- Revisit: `make release` could do that rerun itself if this keeps happening.
