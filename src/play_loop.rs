@@ -62,7 +62,7 @@ pub fn play_file(url: &str, ctx: PlaybackContext) -> Result<()> {
     run_terminal_session(|terminal, title_state, picker| {
         // A dead end (unresolvable target, failed download) backs out to the
         // history browser rather than to the shell — the modals offer
-        // "[esc] history", and on this entry point there is no browser to
+        // "[esc] back", and on this entry point there is no browser to
         // return to yet, so open one.
         match play_file_session(terminal, title_state, url, &ctx, picker)? {
             SessionOutcome::Quit => Ok(()),
@@ -560,13 +560,23 @@ fn handle_download_failure(
     } else {
         truncate_title(message, 62)
     };
+    let in_history = match &track.source_url {
+        Some(url) => storage
+            .lock()
+            .unwrap()
+            .title_for_replay_target(url)?
+            .is_some(),
+        None => false,
+    };
     title_state.set("looper — download failed".to_string())?;
 
     loop {
-        terminal.draw(|frame| draw_download_error(frame, &title, &detail, is_playlist))?;
+        terminal.draw(|frame| {
+            draw_download_error(frame, &title, &detail, is_playlist, in_history)
+        })?;
         if event::poll(Duration::from_millis(30))? {
             if let Event::Key(key) = event::read()? {
-                let Some(choice) = download_failure_choice(key, is_playlist) else {
+                let Some(choice) = download_failure_choice(key, is_playlist, in_history) else {
                     continue;
                 };
                 if choice == DownloadFailureChoice::DeleteRow {
@@ -591,12 +601,12 @@ fn handle_unresolvable_replay(
     replay_target: &str,
     message: &str,
 ) -> Result<()> {
-    let title = storage
+    let history_title = storage
         .lock()
         .unwrap()
-        .title_for_replay_target(replay_target)?
-        .unwrap_or_else(|| replay_target.to_string());
-    let title = truncate_title(&title, 60);
+        .title_for_replay_target(replay_target)?;
+    let in_history = history_title.is_some();
+    let title = truncate_title(&unavailable_title(history_title, replay_target), 60);
     let detail = if message.is_empty() {
         "This track may be private, removed, or region-locked.".to_string()
     } else {
@@ -605,11 +615,11 @@ fn handle_unresolvable_replay(
     title_state.set("looper — track unavailable".to_string())?;
 
     loop {
-        terminal.draw(|frame| draw_replay_error(frame, &title, &detail))?;
+        terminal.draw(|frame| draw_replay_error(frame, &title, &detail, in_history))?;
         if event::poll(Duration::from_millis(30))? {
             if let Event::Key(key) = event::read()? {
                 match key.code {
-                    KeyCode::Char('d') | KeyCode::Char('D') => {
+                    KeyCode::Char('d') | KeyCode::Char('D') if in_history => {
                         storage
                             .lock()
                             .unwrap()
@@ -621,6 +631,14 @@ fn handle_unresolvable_replay(
             }
         }
     }
+}
+
+/// Names an unplayable target: a pick that was never played has no history
+/// title, but its shipped one still beats a raw URL.
+fn unavailable_title(history_title: Option<String>, target: &str) -> String {
+    history_title
+        .or_else(|| picks::title_for_url(target).map(str::to_string))
+        .unwrap_or_else(|| target.to_string())
 }
 
 enum LoginOutcome {
@@ -836,15 +854,22 @@ enum DownloadFailureChoice {
 }
 
 /// `None` means the key is unhandled and the modal stays open. `is_playlist`
-/// gates `[n]`, which has no meaning for a single track.
-fn download_failure_choice(key: KeyEvent, is_playlist: bool) -> Option<DownloadFailureChoice> {
+/// gates `[n]`, which has no meaning for a single track; `in_history` gates
+/// `[d]`, which has nothing to remove for an unplayed pick.
+fn download_failure_choice(
+    key: KeyEvent,
+    is_playlist: bool,
+    in_history: bool,
+) -> Option<DownloadFailureChoice> {
     match (key.code, key.modifiers) {
         (KeyCode::Char('c'), KeyModifiers::CONTROL) => Some(DownloadFailureChoice::Quit),
         (KeyCode::Char('r') | KeyCode::Char('R'), _) => Some(DownloadFailureChoice::Retry),
         (KeyCode::Char('n') | KeyCode::Char('N'), _) if is_playlist => {
             Some(DownloadFailureChoice::SkipTrack)
         }
-        (KeyCode::Char('d') | KeyCode::Char('D'), _) => Some(DownloadFailureChoice::DeleteRow),
+        (KeyCode::Char('d') | KeyCode::Char('D'), _) if in_history => {
+            Some(DownloadFailureChoice::DeleteRow)
+        }
         (KeyCode::Char('q') | KeyCode::Char('Q'), _) => Some(DownloadFailureChoice::Quit),
         (KeyCode::Esc, _) => Some(DownloadFailureChoice::BackToHistory),
         _ => None,
@@ -3094,6 +3119,27 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_title_prefers_history_then_pick_then_url() {
+        let pick = "https://open.spotify.com/album/382ObEPsp2rxGrnsizN5TX";
+        assert_eq!(unavailable_title(Some("Mine".into()), pick), "Mine");
+        assert_eq!(unavailable_title(None, pick), "TRON: Legacy Reconfigured");
+        assert_eq!(
+            unavailable_title(None, "https://x.test/a"),
+            "https://x.test/a"
+        );
+    }
+
+    #[test]
+    fn download_failure_ignores_d_without_a_history_row() {
+        let d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
+        assert_eq!(
+            download_failure_choice(d, false, true),
+            Some(DownloadFailureChoice::DeleteRow)
+        );
+        assert_eq!(download_failure_choice(d, false, false), None);
+    }
+
+    #[test]
     fn picks_tab_routes_only_its_own_keys() {
         let press = |code| handle_picks_key_event(KeyEvent::new(code, KeyModifiers::NONE));
         assert_eq!(press(KeyCode::Char('j')), KeyCommand::HistoryNext);
@@ -3159,14 +3205,14 @@ mod download_failure_tests {
     #[test]
     fn playlist_modal_maps_every_offered_key() {
         let choice = |c: char| {
-            download_failure_choice(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), true)
+            download_failure_choice(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), true, true)
         };
         assert_eq!(choice('r'), Some(DownloadFailureChoice::Retry));
         assert_eq!(choice('n'), Some(DownloadFailureChoice::SkipTrack));
         assert_eq!(choice('d'), Some(DownloadFailureChoice::DeleteRow));
         assert_eq!(choice('q'), Some(DownloadFailureChoice::Quit));
         assert_eq!(
-            download_failure_choice(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), true),
+            download_failure_choice(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), true, true),
             Some(DownloadFailureChoice::BackToHistory)
         );
     }
@@ -3174,12 +3220,13 @@ mod download_failure_tests {
     #[test]
     fn uppercase_and_ctrl_c_are_honored() {
         assert_eq!(
-            download_failure_choice(KeyEvent::new(KeyCode::Char('R'), KeyModifiers::NONE), true),
+            download_failure_choice(KeyEvent::new(KeyCode::Char('R'), KeyModifiers::NONE), true, true),
             Some(DownloadFailureChoice::Retry)
         );
         assert_eq!(
             download_failure_choice(
                 KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+                true,
                 true
             ),
             Some(DownloadFailureChoice::Quit)
@@ -3191,7 +3238,7 @@ mod download_failure_tests {
         // Nothing to skip to outside a playlist, so `n` must not silently
         // behave like one of the other choices.
         assert_eq!(
-            download_failure_choice(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE), false),
+            download_failure_choice(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE), false, true),
             None
         );
     }
@@ -3199,7 +3246,7 @@ mod download_failure_tests {
     #[test]
     fn unrecognized_keys_keep_the_modal_open() {
         assert_eq!(
-            download_failure_choice(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE), true),
+            download_failure_choice(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE), true, true),
             None
         );
     }

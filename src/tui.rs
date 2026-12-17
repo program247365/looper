@@ -760,9 +760,26 @@ fn centered_area(area: Rect, width: u16, height: u16) -> Rect {
     }
 }
 
-pub fn draw_replay_error(frame: &mut ratatui::Frame, title: &str, detail: &str) {
+/// `[d]` is offered only when the target has a history row to remove.
+pub fn draw_replay_error(
+    frame: &mut ratatui::Frame,
+    title: &str,
+    detail: &str,
+    in_history: bool,
+) {
     frame.render_widget(Clear, frame.area());
     let area = centered_area(frame.area(), 66, 9);
+    let key_style = Style::default()
+        .fg(Color::Rgb(255, 180, 80))
+        .add_modifier(Modifier::BOLD);
+    let label_style = Style::default().fg(Color::Rgb(150, 150, 170));
+    let mut keys = Vec::new();
+    if in_history {
+        keys.push(Span::styled("[d]", key_style));
+        keys.push(Span::styled(" remove from history    ", label_style));
+    }
+    keys.push(Span::styled("[any key]", key_style));
+    keys.push(Span::styled(" back", label_style));
     let lines = vec![
         Line::from(vec![Span::styled(
             "⚠  Couldn't play this track",
@@ -782,25 +799,7 @@ pub fn draw_replay_error(frame: &mut ratatui::Frame, title: &str, detail: &str) 
             Style::default().fg(Color::Rgb(170, 170, 190)),
         )]),
         Line::from(""),
-        Line::from(vec![
-            Span::styled(
-                "[d]",
-                Style::default()
-                    .fg(Color::Rgb(255, 180, 80))
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                " remove from history    ",
-                Style::default().fg(Color::Rgb(150, 150, 170)),
-            ),
-            Span::styled(
-                "[any key]",
-                Style::default()
-                    .fg(Color::Rgb(255, 180, 80))
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" back", Style::default().fg(Color::Rgb(150, 150, 170))),
-        ]),
+        Line::from(keys),
     ];
     let block = Block::default()
         .borders(Borders::ALL)
@@ -813,12 +812,14 @@ pub fn draw_replay_error(frame: &mut ratatui::Frame, title: &str, detail: &str) 
 /// `draw_replay_error` this offers a retry, because download failures are
 /// often transient (an expired media URL, a rate-limited player client)
 /// where the same URL succeeds seconds later. `[n] skip` is omitted outside
-/// a playlist, where there is no next track to skip to.
+/// a playlist, where there is no next track to skip to, and `[d]` when the
+/// track has no history row to remove.
 pub fn draw_download_error(
     frame: &mut ratatui::Frame,
     title: &str,
     detail: &str,
     is_playlist: bool,
+    in_history: bool,
 ) {
     frame.render_widget(Clear, frame.area());
     let area = centered_area(frame.area(), 66, 10);
@@ -836,7 +837,14 @@ pub fn draw_download_error(
         keys.push(Span::styled(" skip track   ", label_style));
     }
     keys.push(Span::styled("[esc]", key_style));
-    keys.push(Span::styled(" history", label_style));
+    keys.push(Span::styled(" back", label_style));
+    let mut more_keys = Vec::new();
+    if in_history {
+        more_keys.push(Span::styled("[d]", key_style));
+        more_keys.push(Span::styled(" remove from history   ", label_style));
+    }
+    more_keys.push(Span::styled("[q]", key_style));
+    more_keys.push(Span::styled(" quit", label_style));
 
     let lines = vec![
         Line::from(vec![Span::styled(
@@ -858,12 +866,7 @@ pub fn draw_download_error(
         )]),
         Line::from(""),
         Line::from(keys),
-        Line::from(vec![
-            Span::styled("[d]", key_style),
-            Span::styled(" remove from history   ", label_style),
-            Span::styled("[q]", key_style),
-            Span::styled(" quit", label_style),
-        ]),
+        Line::from(more_keys),
     ];
     let block = Block::default()
         .borders(Borders::ALL)
@@ -2620,6 +2623,28 @@ mod tests {
             .unwrap();
         assert!(buffer_contains(&terminal, "History sync disabled"));
         assert!(buffer_contains(&terminal, "Full Disk Access"));
+    }
+
+    #[test]
+    fn failure_modals_offer_removal_only_for_history_rows() {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        for in_history in [true, false] {
+            terminal
+                .draw(|f| draw_replay_error(f, "T", "gone", in_history))
+                .unwrap();
+            assert_eq!(
+                buffer_contains(&terminal, "remove from history"),
+                in_history
+            );
+            terminal
+                .draw(|f| draw_download_error(f, "T", "403", false, in_history))
+                .unwrap();
+            assert_eq!(
+                buffer_contains(&terminal, "remove from history"),
+                in_history
+            );
+            assert!(buffer_contains(&terminal, "[esc] back"));
+        }
     }
 
     #[test]
