@@ -635,3 +635,14 @@
   yt-dlp emits no progress lines (checked with yt-dlp 2026.12.12). Adding
   `--progress` brings them back, but on stdout, and looper parses stderr.
   The README loading caption no longer promises progress until that's fixed.
+
+## 2026-12-27: Download progress shows on the loading screen again
+- `download_track_with_progress` now passes `--progress` (since `--print`
+  implies `--quiet`) and reads progress from yt-dlp's stdout, where `--print`
+  sends it. Stderr is only collected for error messages.
+- The "finalizing cache" phase now keys off yt-dlp's `finished` status. It used
+  to match log lines that `--quiet` hides, so it never fired from a download.
+- The ignored test `live_download_reports_progress` guards the flags; run it
+  after yt-dlp updates.
+- Retook `screenshots/loading.png` mid-download and updated its caption.
+- Not released yet: v0.21.0 still has the bug.

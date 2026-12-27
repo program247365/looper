@@ -72,8 +72,8 @@ favorite, and `●` / `○` shows whether a track's audio is already cached.*
 
 ![Loading screen](screenshots/loading.png)
 
-*Resolving a SoundCloud link — remote tracks get an in-TUI loading scene
-instead of raw log output.*
+*Downloading a YouTube track — the ∞ fills in as it goes, with size, speed, and
+ETA instead of raw log output.*
 
 ## Documentation
 
