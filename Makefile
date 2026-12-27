@@ -155,7 +155,7 @@ release-minor: ## Bump minor version and release
 	cargo set-version --bump minor
 	$(MAKE) release
 
-release: ## Tag, push, wait for CI binaries, then update Homebrew tap
+release: test ## Run tests, tag, push, wait for CI binaries, then update Homebrew tap
 	@echo "Releasing v$(VERSION)..."
 	git add Cargo.toml Cargo.lock
 	git diff --cached --quiet || git commit -m "Bump version to v$(VERSION)"

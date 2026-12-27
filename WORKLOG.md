@@ -654,3 +654,12 @@
   end to end; tap formula updated (homebrew-tap b618eff).
 - `make smoke-test` passed: Homebrew installs v0.21.1, --help OK. It also
   upgraded looper's outdated Homebrew dependencies on this Mac.
+
+## 2026-12-27: `make release` runs the tests first
+- `release` now depends on `test`, so a failing test stops it before the
+  commit, tag or push. Neither `make release` nor release CI ran tests before.
+- cargo-edit is installed on this Mac, so `make release-patch` / `release-minor`
+  can bump the version themselves. Bump tested in a throwaway clone: only the
+  two version lines change and the vergen pin stays at 9.0.6.
+- If tests fail during `release-patch`, the bump is already in the working tree:
+  fix, then run `make release`. Running `release-patch` again bumps twice.
