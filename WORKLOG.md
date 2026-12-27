@@ -646,3 +646,11 @@
   after yt-dlp updates.
 - Retook `screenshots/loading.png` mid-download and updated its caption.
 - Not released yet: v0.21.0 still has the bug.
+
+## 2026-12-27: Released v0.21.1 (download progress on the loading screen)
+- Ships the yt-dlp progress fix from the entry above. Patch release: a bug fix
+  plus README screenshots, no new features.
+- Version bumped by hand again (still no cargo-edit). `make release` ran clean
+  end to end; tap formula updated (homebrew-tap b618eff).
+- `make smoke-test` passed: Homebrew installs v0.21.1, --help OK. It also
+  upgraded looper's outdated Homebrew dependencies on this Mac.
