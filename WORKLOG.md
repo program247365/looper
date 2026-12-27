@@ -663,3 +663,11 @@
   two version lines change and the vergen pin stays at 9.0.6.
 - If tests fail during `release-patch`, the bump is already in the working tree:
   fix, then run `make release`. Running `release-patch` again bumps twice.
+
+## 2026-12-27: `release-patch` / `release-minor` test before bumping
+- Both now depend on `test`, so a failing test leaves the version alone and the
+  same command can simply be run again. Replaces the "bumps twice" caveat in the
+  entry above.
+- Tests run again inside `make release`, on the bumped tree that gets tagged.
+  Kept on purpose: it costs about 8s and avoids a separate no-test target. Only
+  a failure in that second run leaves the bump behind; then use `make release`.

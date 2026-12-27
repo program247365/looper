@@ -145,12 +145,12 @@ bench-clean: ## Clean benchmark results
 #   make release-patch    — bump patch version (0.1.0 → 0.1.1), then release
 #   make release-minor    — bump minor version (0.1.x → 0.2.0), then release
 
-release-patch: ## Bump patch version and release
+release-patch: test ## Run tests, bump patch version and release
 	cargo install cargo-edit 2>/dev/null || true
 	cargo set-version --bump patch
 	$(MAKE) release
 
-release-minor: ## Bump minor version and release
+release-minor: test ## Run tests, bump minor version and release
 	cargo install cargo-edit 2>/dev/null || true
 	cargo set-version --bump minor
 	$(MAKE) release
