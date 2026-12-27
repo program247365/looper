@@ -621,3 +621,17 @@
   looper with an error instead of showing the "track unavailable" modal.
 - Revisit: Spotify links keep `?si=` in the history key, so the same playlist
   opened from two share links gets two rows.
+
+## 2026-12-27: README screenshots refreshed for v0.21.0
+- Replaced all three screenshots (they dated from v0.14.0) and added
+  `screenshots/picks.png` for the Editor's Picks tab, with updated captions.
+- Captured by running the installed binary in xterm.js in headless Chrome with
+  a throwaway `HOME`. That keeps capture runs out of the real history, volume
+  setting and sync replica, and app chrome out of the images.
+- History shot uses a filtered DB copy: only rows already in the July
+  screenshot or on the Picks list.
+- Revisit (bug): the loading screen never shows download progress.
+  `download_track_with_progress` passes `--print`, which implies `--quiet`, so
+  yt-dlp emits no progress lines (checked with yt-dlp 2026.12.12). Adding
+  `--progress` brings them back, but on stdout, and looper parses stderr.
+  The README loading caption no longer promises progress until that's fixed.

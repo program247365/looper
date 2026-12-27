@@ -6,7 +6,7 @@
 
 **A terminal music player that loops anything — local files, [YouTube](https://www.youtube.com), [SoundCloud](https://soundcloud.com), [HypeM](https://hypem.com), and [Spotify](https://www.spotify.com) — with a real-time visualizer and native Now Playing integration for macOS.**
 
-![Looper fullscreen visualizer](screenshots/looper.png)
+![Looper playing a YouTube mix, with visualizer colors sampled from the album art](screenshots/looper.png)
 
 Drop in a file or paste a URL and looper plays it on repeat in a clean `ratatui`
 terminal UI: a live FFT scatter visualizer, album art, history, favorites, and
@@ -59,17 +59,21 @@ That takes a free Spotify API app of your own — one-time setup in
 
 ## Screenshots
 
-![Playlist history browser](screenshots/history.png)
+![Editor's Picks tab](screenshots/picks.png)
 
-*The History tab — bare `looper` opens on Editor's Picks, and `Tab` gets you
-here. Every track and playlist
-you've played, sortable by favorites, last played, or time played; `Enter`
-replays anything, `s` stars a favorite.*
+*Editor's Picks — what bare `looper` opens on. `Enter` plays a pick, `≡` marks
+playlists and albums, and `Tab` switches to your history.*
+
+![History tab](screenshots/history.png)
+
+*The History tab — every track and playlist you've played, sortable by
+favorites, last played, or time played. `Enter` replays anything, `s` stars a
+favorite, and `●` / `○` shows whether a track's audio is already cached.*
 
 ![Loading screen](screenshots/loading.png)
 
-*Resolving a SoundCloud link — remote tracks get an in-TUI loading scene with
-progress instead of raw log output.*
+*Resolving a SoundCloud link — remote tracks get an in-TUI loading scene
+instead of raw log output.*
 
 ## Documentation
 
