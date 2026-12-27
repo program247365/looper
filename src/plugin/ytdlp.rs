@@ -295,11 +295,13 @@ pub fn download_track_with_progress(
         .arg("--no-playlist")
         .arg("--no-warnings")
         .arg("--newline")
+        // `--print` below implies `--quiet`, which would silence progress.
+        .arg("--progress")
         .arg("--write-thumbnail")
         .arg("--convert-thumbnails")
         .arg("jpg")
         .arg("--progress-template")
-        .arg("download:LOOPER_PROGRESS\t%(progress.downloaded_bytes)s\t%(progress.total_bytes)s\t%(progress.total_bytes_estimate)s\t%(progress.speed)s\t%(progress.eta)s")
+        .arg("download:LOOPER_PROGRESS\t%(progress.downloaded_bytes)s\t%(progress.total_bytes)s\t%(progress.total_bytes_estimate)s\t%(progress.speed)s\t%(progress.eta)s\t%(progress.status)s")
         .arg("-o")
         .arg(&output_template)
         .arg("--print")
@@ -321,16 +323,16 @@ pub fn download_track_with_progress(
         .take()
         .ok_or_else(|| eyre!("yt-dlp stderr was not captured"))?;
 
-    let stdout_handle = std::thread::spawn(move || collect_stdout(stdout));
-    let stderr_lines = read_progress(stderr, progress_sender.as_ref());
+    let stderr_handle = std::thread::spawn(move || collect_output(stderr));
+    let stdout = read_progress(stdout, progress_sender.as_ref());
 
     let status = child
         .wait()
         .wrap_err("failed to wait for yt-dlp download")?;
-    let stdout = stdout_handle
+    let stderr = stderr_handle
         .join()
-        .map_err(|_| eyre!("failed to join yt-dlp stdout reader"))??;
-    let stderr = stderr_lines?;
+        .map_err(|_| eyre!("failed to join yt-dlp stderr reader"))??;
+    let stdout = stdout?;
 
     if !status.success() {
         bail!(
@@ -536,38 +538,41 @@ fn sanitize_id(value: &str) -> String {
     }
 }
 
-fn collect_stdout(stdout: impl std::io::Read) -> Result<String> {
+fn collect_output(output: impl std::io::Read) -> Result<String> {
     let mut buf = String::new();
-    let mut reader = BufReader::new(stdout);
+    let mut reader = BufReader::new(output);
     std::io::Read::read_to_string(&mut reader, &mut buf)
         .wrap_err("yt-dlp emitted non-utf8 output")?;
     Ok(buf)
 }
 
+/// Forwards progress lines from yt-dlp's stdout as events and returns the
+/// remaining lines, which hold the downloaded file's path.
 fn read_progress(
-    stderr: impl std::io::Read,
+    stdout: impl std::io::Read,
     progress_sender: Option<&Sender<DownloadEvent>>,
 ) -> Result<String> {
-    let mut stderr_buf = String::new();
-    let reader = BufReader::new(stderr);
+    let mut rest = String::new();
+    let reader = BufReader::new(stdout);
 
     for line in reader.lines() {
         let line = line.wrap_err("failed to read yt-dlp progress output")?;
-        stderr_buf.push_str(&line);
-        stderr_buf.push('\n');
+        let Some(progress) = parse_progress_line(&line) else {
+            rest.push_str(&line);
+            rest.push('\n');
+            continue;
+        };
 
-        if let Some(progress) = parse_progress_line(&line) {
-            if let Some(sender) = progress_sender {
-                let _ = sender.send(DownloadEvent::Progress(progress));
-            }
-        } else if line.contains("Destination:") || line.contains("Post-process") {
-            if let Some(sender) = progress_sender {
+        if let Some(sender) = progress_sender {
+            let _ = sender.send(DownloadEvent::Progress(progress));
+            // Only the mp3 conversion is left once the download finishes.
+            if line.ends_with("\tfinished") {
                 let _ = sender.send(DownloadEvent::Finalizing);
             }
         }
     }
 
-    Ok(stderr_buf)
+    Ok(rest)
 }
 
 fn parse_progress_line(line: &str) -> Option<DownloadProgress> {
@@ -601,7 +606,56 @@ fn parse_u64(value: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_entry, parse_progress_line, LiveStatus};
+    use super::{
+        download_track_with_progress, parse_entry, parse_progress_line, read_progress, LiveStatus,
+    };
+    use crate::download::DownloadEvent;
+    use std::sync::mpsc;
+
+    #[test]
+    fn read_progress_reports_download_then_finalizing_and_keeps_the_path() {
+        let stdout = "LOOPER_PROGRESS\t1024\t4096\tNA\t512.5\t6\tdownloading\n\
+                      LOOPER_PROGRESS\t4096\t4096\tNA\t512.5\tNA\tfinished\n\
+                      /cache/abc.mp3\n";
+        let (sender, receiver) = mpsc::channel();
+
+        let rest = read_progress(stdout.as_bytes(), Some(&sender)).unwrap();
+        drop(sender);
+
+        assert_eq!(rest, "/cache/abc.mp3\n");
+        let events: Vec<DownloadEvent> = receiver.iter().collect();
+        assert!(matches!(
+            events.as_slice(),
+            [
+                DownloadEvent::Progress(first),
+                DownloadEvent::Progress(last),
+                DownloadEvent::Finalizing,
+            ] if first.fraction() == Some(0.25) && last.fraction() == Some(1.0)
+        ));
+    }
+
+    /// Guards the yt-dlp flags themselves: `--print` implies `--quiet`, which
+    /// silences progress unless `--progress` is also passed.
+    #[test]
+    #[ignore = "downloads a real track with yt-dlp"]
+    fn live_download_reports_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let path = download_track_with_progress(
+            "https://www.youtube.com/watch?v=ZdyiXIlKe_Y",
+            dir.path(),
+            Some(sender),
+        )
+        .unwrap();
+
+        assert!(path.exists());
+        let events: Vec<DownloadEvent> = receiver.iter().collect();
+        assert!(matches!(events.first(), Some(DownloadEvent::Progress(_))));
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, DownloadEvent::Finalizing)));
+        assert!(matches!(events.last(), Some(DownloadEvent::Ready(_))));
+    }
 
     #[test]
     fn parse_entry_reads_playlist_title_as_collection() {
