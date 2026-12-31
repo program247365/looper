@@ -18,6 +18,7 @@ But `--url` now accepts:
 - YouTube tracks and playlists
 - SoundCloud tracks and playlists
 - HypeM URLs
+- `r/listentothis` (or its Reddit URL), via a YouTube mirror playlist
 - Spotify tracks, playlists, and albums (`https://open.spotify.com/...` or
   `spotify:...`), via librespot — **Spotify Premium required**
 
@@ -139,6 +140,13 @@ The project now uses a hybrid remote architecture.
   - prefers stream-first resolution and falls back to download-first
 - `src/plugin/hypem.rs`
   - prefers stream-first resolution and falls back to download-first
+
+- `src/plugin/listentothis.rs`
+  - Reddit closed anonymous JSON/RSS and new API apps in 2026, so this resolves
+    a third-party YouTube playlist (`MIRROR_PLAYLIST`) through the YouTube
+    plugin. Its freshness is out of our hands; swap the constant if it dies
+  - `plugin::canonical_target` (called in `play_file`) maps every spelling to
+    one Reddit URL, so history keeps a single collection row
 
 `plugin::resolve_url` intercepts Spotify URLs/URIs **before** the `yt-dlp`
 availability check and dispatches to `crate::spotify::resolve`, so Spotify works

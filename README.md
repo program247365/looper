@@ -40,6 +40,7 @@ see [Installation](docs/installation.md).
 looper                                              # open Editor's Picks; Tab for your history
 looper play --url ~/music/focus.mp3                 # a local file, on loop
 looper play --url "https://www.youtube.com/watch?v=xAR6N9N8e6U"
+looper play --url r/listentothis                    # the subreddit, via a YouTube mirror
 ```
 
 [Spotify](https://www.spotify.com) (Premium) takes a one-time browser login:

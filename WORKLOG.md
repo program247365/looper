@@ -671,3 +671,11 @@
 - Tests run again inside `make release`, on the bumped tree that gets tagged.
   Kept on purpose: it costs about 8s and avoids a separate no-test target. Only
   a failure in that second run leaves the bump behind; then use `make release`.
+
+## 2026-12-31: `looper play --url r/listentothis`
+- Plays the subreddit through a third-party YouTube playlist of its weekly top
+  posts. Reddit's anonymous JSON and RSS are gone and it takes no new API apps
+  (per press reports; reddit.com wasn't reachable from the dev environment).
+- Of the mirrors found on YouTube this was the freshest that tracks the
+  subreddit: 48 tracks, last updated 2026-09-01. It may never update again.
+- The ignored test `live_mirror_resolves_to_a_playlist` checks it still resolves.

@@ -6,11 +6,13 @@ use std::path::{Path, PathBuf};
 use crate::playback_input::{PendingDownload, PlaybackInput};
 
 pub mod hypem;
+mod listentothis;
 mod soundcloud;
 mod youtube;
 pub mod ytdlp;
 
 use hypem::HypeM;
+use listentothis::ListenToThis;
 use soundcloud::SoundCloud;
 use youtube::YouTube;
 
@@ -44,6 +46,15 @@ pub trait ServicePlugin {
     fn resolve(&self, url: &str, cache_dir: &Path) -> Result<Vec<TrackInfo>>;
 }
 
+/// Expands the `r/listentothis` shorthand to the URL `resolve_url` takes and
+/// history stores. A local file with that name wins; anything else is unchanged.
+pub fn canonical_target(target: &str) -> &str {
+    if Path::new(target).is_file() {
+        return target;
+    }
+    listentothis::canonical_url(target).unwrap_or(target)
+}
+
 pub fn resolve_url(url: &str) -> Result<Option<Vec<TrackInfo>>> {
     // Spotify is handled by librespot, not yt-dlp, and uses `spotify:` URIs that
     // aren't http(s). Intercept before the remote-URL and yt-dlp checks below.
@@ -75,7 +86,12 @@ pub fn cache_dir_path() -> Result<PathBuf> {
 }
 
 fn registry() -> Vec<Box<dyn ServicePlugin>> {
-    vec![Box::new(YouTube), Box::new(SoundCloud), Box::new(HypeM)]
+    vec![
+        Box::new(ListenToThis),
+        Box::new(YouTube),
+        Box::new(SoundCloud),
+        Box::new(HypeM),
+    ]
 }
 
 fn cache_dir() -> Result<PathBuf> {

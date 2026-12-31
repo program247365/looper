@@ -59,6 +59,7 @@ pub fn browse_history(ctx: PlaybackContext) -> Result<()> {
 }
 
 pub fn play_file(url: &str, ctx: PlaybackContext) -> Result<()> {
+    let url = plugin::canonical_target(url);
     run_terminal_session(|terminal, title_state, picker| {
         // A dead end (unresolvable target, failed download) backs out to the
         // history browser rather than to the shell — the modals offer

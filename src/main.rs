@@ -53,6 +53,9 @@ EXAMPLES:
     Play a HypeM track:
         looper play --url https://hypem.com/track/2d8a0/
 
+    Play the r/listentothis subreddit (via a YouTube mirror):
+        looper play --url r/listentothis
+
     Inspect or clear the downloaded audio cache:
         looper cache list
         looper cache delete all
@@ -62,6 +65,7 @@ SUPPORTED SOURCES:
     YouTube        Single videos and playlists
     SoundCloud     Single tracks and playlists/sets
     HypeM          Individual tracks
+    r/listentothis Weekly top posts, via a YouTube mirror playlist
 
 PLAYBACK BEHAVIOR:
     Single track   Loops forever until you quit
@@ -123,7 +127,8 @@ EXAMPLES:
     looper play --url https://www.youtube.com/watch?v=dQw4w9WgXcQ
     looper play --url https://soundcloud.com/artist/track-name")]
     Play {
-        /// Path to a local audio file or a remote URL (YouTube, SoundCloud, HypeM)
+        /// Path to a local audio file or a remote URL (YouTube, SoundCloud, HypeM),
+        /// or r/listentothis
         #[structopt(short, long)]
         url: String,
     },

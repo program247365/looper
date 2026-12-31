@@ -60,6 +60,21 @@ looper play --url "https://soundcloud.com/odesza/line-of-sight-feat-wynne-mansio
 looper play --url "https://hypem.com/track/2gq0d/CHVRCHES+-+Clearest+Blue"
 ```
 
+## r/listentothis
+
+```shell
+looper play --url r/listentothis
+```
+
+Plays [r/listentothis](https://www.reddit.com/r/listentothis) as a playlist. The
+subreddit's own URL works too.
+
+Reddit no longer lets apps read subreddits without an account, so the songs come
+from a [YouTube playlist](https://www.youtube.com/playlist?list=PLuzTjMXq02-IybTRUp5fDCd1K7wwxlPWU)
+that someone else keeps of its weekly top posts. It can lag behind the
+subreddit: as of December 2026 it was last updated on September 1, 2026. Sorting
+(`/top`, `/new`) makes no difference.
+
 ## Playlists
 
 ```shell
